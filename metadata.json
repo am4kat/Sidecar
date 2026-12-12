@@ -1,0 +1,6 @@
+{
+  "name": "Sidecar",
+  "description": "Private household Android app catalog prototype with access-control rehearsal and companion upgrade fixture.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

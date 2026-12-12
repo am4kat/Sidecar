@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">Sidecar</string>
+    <string name="nav_catalog">Catalog</string>
+    <string name="nav_enroll">Enroll</string>
+    <string name="nav_activity">Transfers</string>
+    <string name="updates_available_heading">Updates available</string>
+    <string name="collection_apps_heading">All authorized apps</string>
+    <string name="search_apps_hint">Search apps, publishers, or packages</string>
+    <string name="how_private_installs_work">How private installs work</string>
+    <string name="qr_illustration_label">Illustration only — not a live token</string>
+    <string name="installed_copies_notice">Installed copies remain on your device, even when catalog access is withdrawn.</string>
+    <string name="offline_banner_message">Device is offline. Network transfers and grant redemptions are paused; local app details remain readable.</string>
+    <string name="empty_catalog_title">No private collections connected</string>
+    <string name="empty_catalog_body">Connect to a self-hosted household catalog or accept an invitation from a publisher to view private apps.</string>
+</resources>
