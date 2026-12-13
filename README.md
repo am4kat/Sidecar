@@ -143,3 +143,41 @@ Or run the `adb` steps manually after building:
 3. **Physical debug isolation**: Moved all rehearsal fixtures, drawer controls, and fault injectors into `app/src/debug/` with `ReleaseCatalogEnvironment` in `app/src/release/`, verified by release DEX inspection.
 4. **Atomic store & v12 `aisleNote` rescue**: Replaced plain file writes with temp file + `fd.sync()` + atomic rename, rejected silent overwrites on corrupt JSON, preserved `hasSeededBaseline = true` on empty collections, and kept `aisleNote` + unknown JSON fields intact through `v12` edits/saves.
 5. **Accessibility & drawer input reliability**: Replaced `ModalNavigationDrawer` edge-gestures with an explicit overlay drawer in `DebugRehearsalDrawer.kt` so `NavigationRail` taps are never intercepted, resolved `HelpOutline` AutoMirrored deprecation, and ensured offscreen controls (such as `"How private installs work"` at `200%` font scale) scroll cleanly into view before interaction in UI tests.
+
+---
+
+## 8. Second-Pass Refinement & Handback Summary
+
+### Baseline Snapshot (Unchanged First-Pass Revision Captured Before Second-Pass Edits)
+- **Sidecar (`:app`) `app-debug.apk`**: `56,693,383` bytes · SHA-256 `67000e4c51bcfdee1415d6ebc37209e1a65cf7dcab09d6a6f0f4c83b249a4687` (`com.aistudio.hearthcatalog.k7m2px`)
+- **Pantry Cards (`:pantry-cards`) APKs** (`com.aistudio.pantrycards.m4v9qw`, same `debug.keystore` signer `aa83b3c86b1b4ad9161ee0cc70002f472f30e41ce142eca7331a7d07b187b8d4`):
+  - `v10Debug`: `56,174,274` bytes · SHA-256 `43b07f05fcbf3fd84b08c29d01b1f144dc5e22a68486821617b74e110d060925`
+  - `v11Debug`: `56,174,274` bytes · SHA-256 `e8842c17f0ae289444c6f6daa995a746bc175095a603ce58cd08e08cfa0dd255`
+  - `v12Debug`: `56,174,286` bytes · SHA-256 `ec787918837eed76ad408e66b66616f3e44fb5c0fff17632f55728f739e27f67`
+- **Prewarmed `--offline` build**: Verified **PASS** (`BUILD SUCCESSFUL in 56s`, zero unresolved dependencies) via `./gradlew --offline :app:testDebugUnitTest :pantry-cards:testV10DebugUnitTest :pantry-cards:testV11DebugUnitTest :pantry-cards:testV12DebugUnitTest --console=plain`.
+
+### Merged Manifest Audit & Hardening
+- Verified zero `INTERNET`, `REQUEST_INSTALL_PACKAGES`, `QUERY_ALL_PACKAGES`, or custom exported service/receiver/provider components across `:app` (`debug` + `release`) and `:pantry-cards` (`v12Debug`). Only `MainActivity` / `PantryMainActivity` (`MAIN`/`LAUNCHER`), signature-protected `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, `DUMP`-gated `ProfileInstallReceiver`, and `debug`-only Compose test/preview activities appear.
+- **Removed unjustified backup surface**: Updated `app/src/main/AndroidManifest.xml` from `android:allowBackup="true"` (with backup XML rules) to `android:allowBackup="false"`, matching `:pantry-cards/src/main/AndroidManifest.xml` so no transient shell state is backed up automatically.
+
+### Defects Reproduced & Corrected in Second Pass
+1. **Consequential UI / Accessibility Failure (Reproduced on Unchanged Build)**: Adding a Pantry Card in `PantryMainActivity.kt` under compact height + `200%` font scale (`w360dp-h640dp`, `fontScale = 2.0f`) failed immediately in `:pantry-cards:testV11DebugUnitTest` (`PantryStoreAndRescueTest > card editor dialog remains scrollable and reachable at 200 percent font scale`) with `AppNotIdleException` after 60s / 74,398 idle attempts caused by `.imePadding()` inside a non-scrollable `AlertDialog` `Column`.
+   - **Fix**: Replaced `.imePadding()` with `.verticalScroll(rememberScrollState())` on `CardEditorDialog`'s `Column` (`pantry-cards/src/main/java/com/aistudio/pantrycards/fixture/PantryMainActivity.kt`) and removed the unused `imePadding` import.
+2. **Highest-Friction / Stale UI State Edge Cases**:
+   - **Stale withdrawn selection resurrection** (`app/src/main/java/com/example/ui/CatalogViewModel.kt`): When a collection was withdrawn, `savedStateHandle[KEY_PKG]` was cleared without resetting `_selectedPackageId.value`, allowing stale detail selection to resurrect if restored. Both are now cleared together.
+   - **Cross-device install prompt leakage** (`CatalogViewModel.kt`, `CatalogShell.kt`): `pendingInstallPromptKey` is now cleared and guarded against `snapshot.activeDevice?.deviceId` when switching devices/personas while awaiting confirmation.
+   - **Double top inset in debug builds** (`CatalogShell.kt`): `TopAppBar` now uses `WindowInsets(0, 0, 0, 0)` when `snapshot.isRehearsalBuild` is true (because `DebugStatusBanner` directly above it already applies `statusBarsPadding()`), keeping `TopAppBarDefaults.windowInsets` in release builds.
+   - **Compiler warning hygiene** (`app/src/debug/java/com/example/debug/FakeCatalogPolicyEngine.kt`): Removed the `Unnecessary non-null assertion (!!)` compiler warning.
+
+### Frequent Update Journey Tap Count (Observed in Code)
+- **Catalog-to-Install Update Journey**: **3 taps** total — (1) Tap `Update` on an app card (`action_update_<pkg>`), (2) Tap `Install` on `SimulatedInstallPromptDialog` (`simulated_installer_confirm`) when it auto-opens after verification, (3) *(optional)* Tap `Transfers` tab (`nav_tab_transfers`) to inspect queue history (note: step 1 triggers automatic progress ticks and opens the confirm prompt without extra taps).
+
+### Post-Edit Build / Verification Status Notice
+- Regression tests added on disk: `CatalogPolicyEngineTest.kt` (+2 `CatalogViewModel` tests), `CatalogRefinementRegressionTest.kt` (`BackHandler`, IME search, `ActivityScenario.recreate()`, offline notice), and `PantryStoreAndRescueTest.kt` (`w360dp-h640dp`, `fontScale = 2.0f` dialog test).
+- **Important Container Outage Notice**: After saving the surgical fixes above on disk, both `run_command` and `compile_applet` failed with cloud container `504 Gateway Time-out` / `URL_UNREACHABLE`. Consequently, **post-edit APK rebuild, second-pass APK SHA-256 hashes, and post-edit full test/lint rerun are unverified in this session** and must be executed in a local Android SDK checkout before distributing updated APKs:
+
+```bash
+./gradlew --offline :app:testDebugUnitTest :pantry-cards:testV10DebugUnitTest :pantry-cards:testV11DebugUnitTest :pantry-cards:testV12DebugUnitTest --console=plain
+./gradlew :app:assembleDebug :app:mergeDexRelease :pantry-cards:assembleV10Debug :pantry-cards:assembleV11Debug :pantry-cards:assembleV12Debug :app:lintDebug :pantry-cards:lintV12Debug --console=plain
+```
+

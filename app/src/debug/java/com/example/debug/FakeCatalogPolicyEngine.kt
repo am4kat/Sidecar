@@ -376,19 +376,16 @@ class FakeCatalogPolicyEngine :
 
         // Strict expiry check: strictly `now < expiresAtMillis` (60,000 ms must reject)
         if (!(now < current.expiresAtMillis)) {
+            val reason = "Enrollment expired (now=$now >= expiresAt=${current.expiresAtMillis}; 60s window elapsed)."
             val expired = current.copy(
                 status = EnrollmentStatus.EXPIRED,
-                failureReason = "Enrollment expired (now=$now >= expiresAt=${current.expiresAtMillis}; 60s window elapsed).",
+                failureReason = reason,
             )
             grants[grantId] = expired
             if (!staleGrantIds.contains(grantId)) staleGrantIds.add(grantId)
-            appendLogLocked("Enroll", expired.failureReason!!)
+            appendLogLocked("Enroll", reason)
             publishLocked()
-            return RedemptionResult.Failure(expired.failureReason!!, expired)
-        }
-
-        if (isReopen && current.status != EnrollmentStatus.AWAITING_GATES) {
-            return RedemptionResult.Failure("Reopening old link failed closed.", current)
+            return RedemptionResult.Failure(reason, expired)
         }
 
         if (current.targetDeviceId != redeemingDeviceId) {

@@ -1,5 +1,6 @@
 package com.example.debug
 
+import androidx.lifecycle.SavedStateHandle
 import com.example.domain.AuthDecision
 import com.example.domain.EnrollmentStatus
 import com.example.domain.FailureStage
@@ -8,6 +9,16 @@ import com.example.domain.InstallOutcome
 import com.example.domain.RedemptionResult
 import com.example.domain.TransferJobKey
 import com.example.domain.TransferStage
+import com.example.ui.CatalogViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -16,13 +27,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class CatalogPolicyEngineTest {
 
     private lateinit var engine: FakeCatalogPolicyEngine
+    private val testDispatcher = UnconfinedTestDispatcher()
 
     @Before
     fun setUp() {
+        Dispatchers.setMain(testDispatcher)
         engine = FakeCatalogPolicyEngine()
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
     }
 
     @Test
@@ -244,5 +263,58 @@ class CatalogPolicyEngineTest {
         assertEquals(TransferStage.FAILED, offlineJob.stage)
         assertEquals(FailureStage.OFFLINE, offlineJob.failureStage)
         assertFalse(engine.discover(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, "").updatesAvailable.isEmpty())
+    }
+
+    @Test
+    fun `withdrawn app detail selection must stay cleared when collection is later restored`() = runTest {
+        val vm = CatalogViewModel(SavedStateHandle(), engine)
+        val collectJob = launch { vm.uiState.collect {} }
+
+        vm.selectApp(SyntheticSeedFixtures.PKG_GARDEN_PANTRY)
+        val beforeWithdraw = vm.uiState.first { it.selectedApp != null }
+        assertEquals(SyntheticSeedFixtures.PKG_GARDEN_PANTRY, beforeWithdraw.selectedPackageId)
+
+        // Withdraw Garden -> selection clears
+        engine.withdrawCollection(SyntheticSeedFixtures.COLLECTION_GARDEN)
+        val afterWithdraw = vm.uiState.first { it.selectedApp == null }
+        assertNull(afterWithdraw.selectedPackageId)
+
+        // Restore Garden -> previously cleared detail selection MUST NOT resurrect
+        engine.restoreCollection(SyntheticSeedFixtures.COLLECTION_GARDEN)
+        val afterRestore = vm.uiState.first { state ->
+            state.policySnapshot.authorizedCollections.any { it.id == SyntheticSeedFixtures.COLLECTION_GARDEN }
+        }
+        assertNull("Stale selection resurrected after collection restore!", afterRestore.selectedPackageId)
+        assertNull("Stale detail app resurrected after collection restore!", afterRestore.selectedApp)
+        collectJob.cancel()
+    }
+
+    @Test
+    fun `install prompt dialog scopes strictly to active device in CatalogViewModel`() = runTest {
+        val vm = CatalogViewModel(SavedStateHandle(), engine)
+        val collectJob = launch { vm.uiState.collect {} }
+        val phoneKey = TransferJobKey(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, SyntheticSeedFixtures.PKG_HOME_PANTRY)
+
+        vm.startTransfer(SyntheticSeedFixtures.PKG_HOME_PANTRY, autoAdvance = false)
+        repeat(3) { vm.stepTransferOnce(phoneKey) }
+        val awaiting = vm.uiState.first { it.pendingInstallPromptKey == phoneKey }
+        assertNotNull(awaiting.pendingInstallPromptKey)
+
+        // Switching active device to Jules Phone must clear Rowan Phone's install prompt from UI state!
+        engine.selectDevice(SyntheticSeedFixtures.DEVICE_JULES_PHONE)
+        val afterSwitch = vm.uiState.first { it.policySnapshot.activeDevice?.deviceId == SyntheticSeedFixtures.DEVICE_JULES_PHONE }
+        assertNull(
+            "Install prompt for rowan_phone leaked after switching active device to jules_phone!",
+            afterSwitch.pendingInstallPromptKey,
+        )
+
+        // Switching to Rowan Tablet must also not display Rowan Phone's prompt
+        engine.selectDevice(SyntheticSeedFixtures.DEVICE_ROWAN_TABLET)
+        val onTablet = vm.uiState.first { it.policySnapshot.activeDevice?.deviceId == SyntheticSeedFixtures.DEVICE_ROWAN_TABLET }
+        assertNull(
+            "Install prompt for rowan_phone leaked after switching active device to rowan_tablet!",
+            onTablet.pendingInstallPromptKey,
+        )
+        collectJob.cancel()
     }
 }

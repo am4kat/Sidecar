@@ -82,7 +82,7 @@ fun CatalogAppRoot(
 
     val pendingPromptKey = uiState.pendingInstallPromptKey
     val pendingJob = pendingPromptKey?.let { snapshot.transferJobs[it] }
-    if (pendingPromptKey != null && pendingJob != null) {
+    if (pendingPromptKey != null && pendingJob != null && pendingPromptKey.deviceId == snapshot.activeDevice?.deviceId) {
         SimulatedInstallPromptDialog(
             appName = pendingJob.appName,
             versionName = pendingJob.targetVersionName,
@@ -124,6 +124,11 @@ fun CatalogAppRoot(
                                     text = stringResource(R.string.app_name),
                                     style = MaterialTheme.typography.titleLarge,
                                 )
+                            },
+                            windowInsets = if (snapshot.isRehearsalBuild) {
+                                WindowInsets(0, 0, 0, 0)
+                            } else {
+                                TopAppBarDefaults.windowInsets
                             },
                             colors = TopAppBarDefaults.topAppBarColors(
                                 containerColor = MaterialTheme.colorScheme.background,

@@ -98,7 +98,16 @@ class CatalogViewModel(
         }
         // Clear stale selection if access was withdrawn or device revoked
         if (pkg != null && selectedApp == null) {
+            _selectedPackageId.value = null
             savedStateHandle[KEY_PKG] = null
+        }
+
+        val scopedPromptKey = promptKey?.takeIf {
+            it.deviceId == deviceId &&
+                snapshot.transferJobs[it]?.stage == TransferStage.AWAITING_INSTALL_CONFIRM
+        }
+        if (promptKey != null && scopedPromptKey == null) {
+            _pendingInstallPromptKey.value = null
         }
 
         CatalogUiState(
@@ -112,9 +121,7 @@ class CatalogViewModel(
             softGlassNav = glass,
             darkThemeOverride = darkOverride,
             feedbackBanner = feedback,
-            pendingInstallPromptKey = promptKey?.takeIf {
-                snapshot.transferJobs[it]?.stage == TransferStage.AWAITING_INSTALL_CONFIRM
-            },
+            pendingInstallPromptKey = scopedPromptKey,
         )
     }.stateIn(
         scope = viewModelScope,

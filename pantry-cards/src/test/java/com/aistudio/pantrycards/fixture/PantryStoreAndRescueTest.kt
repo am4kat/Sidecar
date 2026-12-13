@@ -4,6 +4,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import com.aistudio.pantrycards.fixture.data.AtomicPantryStore
 import com.aistudio.pantrycards.fixture.data.PantryCard
 import com.aistudio.pantrycards.fixture.data.StoreLoadResult
@@ -175,5 +178,30 @@ class PantryStoreAndRescueTest {
         composeRule.onNodeWithTag("pantry_variant_banner").assertIsDisplayed()
         composeRule.onNodeWithText("Buckwheat Honey").assertIsDisplayed()
         composeRule.onNodeWithText("Aisle note: Aisle 4 top shelf").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h640dp", fontScale = 2.0f)
+    fun `card editor dialog remains scrollable and reachable at 200 percent font scale`() {
+        val dir = Files.createTempDirectory("pantry_dialog_scale").toFile()
+        val store = AtomicPantryStore(dir)
+        composeRule.setContent {
+            PantryCardsTheme {
+                PantryCardsScreen(
+                    store = store,
+                    variantCode = 11,
+                    variantLabel = "v11 Regression",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pantry_add_fab").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("editor_title_input").performScrollTo().performTextInput("Sea Salt")
+        composeRule.onNodeWithTag("editor_quantity_input").performScrollTo().performTextInput("1 tin")
+        composeRule.onNodeWithTag("editor_aisle_note_input").performScrollTo().performTextInput("Shelf B")
+        composeRule.onNodeWithTag("editor_save_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Sea Salt").assertIsDisplayed()
     }
 }
