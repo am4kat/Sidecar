@@ -400,4 +400,194 @@ class CatalogPolicyEngineTest {
         assertTrue(engine.confirmSystemInstall(phoneKey, stagedReplacement.attemptId) is InstallOutcome.Rejected)
         assertEquals(TransferStage.DOWNLOADING, engine.state.value.transferJobs[tabletKey]?.stage)
     }
+
+    @Test
+    fun `retained confirmation and dismiss from pre-reset attempt A cannot resolve or dismiss post-reset attempt B`() = runTest {
+        val schedulerDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(schedulerDispatcher)
+        try {
+            val vm = CatalogViewModel(SavedStateHandle(), engine)
+            val collectJob = launch { vm.uiState.collect {} }
+            val pkg = SyntheticSeedFixtures.PKG_HOME_PANTRY
+            val phoneKey = TransferJobKey(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)
+
+            // 1. Stage A to AWAITING_INSTALL_CONFIRM and retain its prompt callback token.
+            vm.startTransfer(pkg, autoAdvance = false)
+            repeat(3) { vm.stepTransferOnce(phoneKey) }
+            testScheduler.runCurrent()
+            val promptA = vm.uiState.first { it.pendingInstallPrompt?.key == phoneKey }.pendingInstallPrompt!!
+            val attemptA = engine.state.value.transferJobs[phoneKey]!!
+            assertEquals(TransferStage.AWAITING_INSTALL_CONFIRM, attemptA.stage)
+
+            // 2. Full reset, then stage B for the exact same device and package.
+            engine.resetAll()
+            testScheduler.runCurrent()
+            vm.startTransfer(pkg, autoAdvance = false)
+            repeat(3) { vm.stepTransferOnce(phoneKey) }
+            testScheduler.runCurrent()
+
+            val promptB = vm.uiState.first { it.pendingInstallPrompt?.key == phoneKey }.pendingInstallPrompt!!
+            val attemptB = engine.state.value.transferJobs[phoneKey]!!
+            assertTrue("Attempt ID must never repeat across resetAll()", attemptB.attemptId > attemptA.attemptId)
+            assertTrue("Generation must advance on resetAll()", attemptB.scenarioGeneration > attemptA.scenarioGeneration)
+            assertEquals(1.0f, attemptB.progress, 0.0001f)
+            assertEquals(10, engine.findApp(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)?.installedVersionCode)
+
+            // 3. Deliver A's retained confirmation AND A's retained dismiss callback.
+            vm.resolveInstallPrompt(promptA, userCancelled = false)
+            vm.dismissInstallPrompt(promptA)
+            testScheduler.runCurrent()
+
+            // B must stay pending and visible, progress & installed version unchanged!
+            val stateAfterStaleA = vm.uiState.value
+            assertEquals(promptB, stateAfterStaleA.pendingInstallPrompt)
+            val liveB = engine.state.value.transferJobs[phoneKey]!!
+            assertEquals(attemptB.attemptId, liveB.attemptId)
+            assertEquals(TransferStage.AWAITING_INSTALL_CONFIRM, liveB.stage)
+            assertEquals(1.0f, liveB.progress, 0.0001f)
+            assertEquals(10, engine.findApp(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)?.installedVersionCode)
+
+            // 4. B itself still completes cleanly once, and a second confirm rejects.
+            vm.resolveInstallPrompt(promptB, userCancelled = false)
+            testScheduler.runCurrent()
+            assertNull(vm.uiState.value.pendingInstallPrompt)
+            assertEquals(TransferStage.INSTALLED, engine.state.value.transferJobs[phoneKey]?.stage)
+            assertEquals(12, engine.findApp(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)?.installedVersionCode)
+
+            val replay = engine.confirmSystemInstall(phoneKey, promptB.attemptId, expectedGeneration = promptB.scenarioGeneration)
+            assertTrue(replay is InstallOutcome.Rejected)
+            collectJob.cancel()
+        } finally {
+            Dispatchers.setMain(testDispatcher)
+        }
+    }
+
+    @Test
+    fun `reset during delayed advance invalidates stale stepper runner and stale callback leaves replacement B intact`() = runTest {
+        val schedulerDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(schedulerDispatcher)
+        try {
+            val vm = CatalogViewModel(SavedStateHandle(), engine)
+            val collectJob = launch { vm.uiState.collect {} }
+            val pkg = SyntheticSeedFixtures.PKG_HOME_PANTRY
+            val phoneKey = TransferJobKey(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)
+
+            // Start A with controllable delayed autoAdvance and advance one 450ms step only.
+            vm.startTransfer(pkg, autoAdvance = true)
+            testScheduler.advanceTimeBy(450L)
+            testScheduler.runCurrent()
+            val midA = engine.state.value.transferJobs[phoneKey]!!
+            assertEquals(TransferStage.DOWNLOADING, midA.stage)
+            assertEquals(0.45f, midA.progress, 0.001f)
+
+            // Capture stale confirm/cancel handles from A, then reset mid-delayed-advance.
+            val stalePromptA = com.example.domain.PendingInstallPrompt(phoneKey, midA.attemptId, midA.scenarioGeneration)
+            engine.resetScenario()
+            testScheduler.runCurrent()
+
+            // Stage B manually without advancing past initial 10%, then let virtual time run well past A's remaining delays.
+            vm.startTransfer(pkg, autoAdvance = false)
+            testScheduler.runCurrent()
+            val initialB = engine.state.value.transferJobs[phoneKey]!!
+            assertTrue(initialB.attemptId > midA.attemptId)
+            assertTrue(initialB.scenarioGeneration > midA.scenarioGeneration)
+            assertEquals(0.10f, initialB.progress, 0.001f)
+
+            testScheduler.advanceTimeBy(2_000L)
+            testScheduler.runCurrent()
+
+            // B must STILL sit untouched at initial 0.10f DOWNLOADING!
+            val stillB = engine.state.value.transferJobs[phoneKey]!!
+            assertEquals(initialB.attemptId, stillB.attemptId)
+            assertEquals(TransferStage.DOWNLOADING, stillB.stage)
+            assertEquals(0.10f, stillB.progress, 0.001f)
+            assertNull(vm.uiState.value.pendingInstallPrompt)
+
+            // Advance B to confirmation and run A's old confirm/dismiss/cancel/advance callbacks -> zero effect on B.
+            repeat(3) { vm.stepTransferOnce(phoneKey) }
+            testScheduler.runCurrent()
+            val promptB = vm.uiState.first { it.pendingInstallPrompt?.key == phoneKey }.pendingInstallPrompt!!
+            assertEquals(TransferStage.AWAITING_INSTALL_CONFIRM, engine.state.value.transferJobs[phoneKey]?.stage)
+
+            vm.resolveInstallPrompt(stalePromptA, userCancelled = false)
+            vm.dismissInstallPrompt(stalePromptA)
+            vm.cancelTransfer(phoneKey, expectedAttemptId = midA.attemptId, expectedGeneration = midA.scenarioGeneration)
+            assertNull(engine.advanceTransfer(phoneKey, 0.5f, expectedAttemptId = midA.attemptId, expectedGeneration = midA.scenarioGeneration))
+            testScheduler.runCurrent()
+
+            val afterStaleOps = engine.state.value.transferJobs[phoneKey]!!
+            assertEquals(promptB, vm.uiState.value.pendingInstallPrompt)
+            assertEquals(initialB.attemptId, afterStaleOps.attemptId)
+            assertEquals(TransferStage.AWAITING_INSTALL_CONFIRM, afterStaleOps.stage)
+            assertEquals(1.0f, afterStaleOps.progress, 0.0001f)
+            assertEquals(10, engine.findApp(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)?.installedVersionCode)
+
+            // Complete B cleanly once.
+            vm.resolveInstallPrompt(promptB, userCancelled = false)
+            testScheduler.runCurrent()
+            assertEquals(TransferStage.INSTALLED, engine.state.value.transferJobs[phoneKey]?.stage)
+            assertEquals(12, engine.findApp(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)?.installedVersionCode)
+            collectJob.cancel()
+        } finally {
+            Dispatchers.setMain(testDispatcher)
+        }
+    }
+
+    @Test
+    fun `cancel and retry without resetting isolates delayed advance and stale callbacks from replacement job`() = runTest {
+        val schedulerDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(schedulerDispatcher)
+        try {
+            val vm = CatalogViewModel(SavedStateHandle(), engine)
+            val collectJob = launch { vm.uiState.collect {} }
+            val pkg = SyntheticSeedFixtures.PKG_HOME_PANTRY
+            val phoneKey = TransferJobKey(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)
+
+            // Start A with autoAdvance, advance 1 step, then capture A's identity and cancel + retry without reset.
+            vm.startTransfer(pkg, autoAdvance = true)
+            testScheduler.advanceTimeBy(450L)
+            testScheduler.runCurrent()
+            val attemptA = engine.state.value.transferJobs[phoneKey]!!
+            val stalePromptA = com.example.domain.PendingInstallPrompt(phoneKey, attemptA.attemptId, attemptA.scenarioGeneration)
+
+            vm.cancelTransfer(phoneKey)
+            vm.retryTransfer(phoneKey, autoAdvance = false)
+            testScheduler.runCurrent()
+
+            val attemptB = engine.state.value.transferJobs[phoneKey]!!
+            assertTrue(attemptB.attemptId > attemptA.attemptId)
+            assertEquals(TransferStage.DOWNLOADING, attemptB.stage)
+            assertEquals(0.10f, attemptB.progress, 0.001f)
+
+            // Virtual time advances well past A's delay window -> B stays untouched at 0.10f.
+            testScheduler.advanceTimeBy(2_000L)
+            testScheduler.runCurrent()
+            assertEquals(0.10f, engine.state.value.transferJobs[phoneKey]!!.progress, 0.001f)
+
+            // Advance B cleanly to AWAITING_INSTALL_CONFIRM, then deliver A's stale confirm, dismiss, advance, and cancel.
+            repeat(3) { vm.stepTransferOnce(phoneKey) }
+            testScheduler.runCurrent()
+            val promptB = vm.uiState.first { it.pendingInstallPrompt?.key == phoneKey }.pendingInstallPrompt!!
+
+            vm.resolveInstallPrompt(stalePromptA, userCancelled = false)
+            vm.dismissInstallPrompt(stalePromptA)
+            vm.cancelTransfer(phoneKey, expectedAttemptId = attemptA.attemptId, expectedGeneration = attemptA.scenarioGeneration)
+            assertNull(engine.advanceTransfer(phoneKey, 0.5f, expectedAttemptId = attemptA.attemptId, expectedGeneration = attemptA.scenarioGeneration))
+            testScheduler.runCurrent()
+
+            assertEquals(promptB, vm.uiState.value.pendingInstallPrompt)
+            assertEquals(TransferStage.AWAITING_INSTALL_CONFIRM, engine.state.value.transferJobs[phoneKey]?.stage)
+            assertEquals(1.0f, engine.state.value.transferJobs[phoneKey]!!.progress, 0.0001f)
+            assertEquals(10, engine.findApp(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)?.installedVersionCode)
+
+            // Complete B cleanly once.
+            vm.resolveInstallPrompt(promptB, userCancelled = false)
+            testScheduler.runCurrent()
+            assertEquals(TransferStage.INSTALLED, engine.state.value.transferJobs[phoneKey]?.stage)
+            assertEquals(12, engine.findApp(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)?.installedVersionCode)
+            collectJob.cancel()
+        } finally {
+            Dispatchers.setMain(testDispatcher)
+        }
+    }
 }

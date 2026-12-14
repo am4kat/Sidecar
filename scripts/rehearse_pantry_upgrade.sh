@@ -2,44 +2,69 @@
 set -euo pipefail
 
 # Safe, non-destructive v10 -> v11 -> v12 in-place upgrade & rescue rehearsal.
-# - NEVER runs `adb uninstall`.
-# - Requires an explicit `--serial <id>` disposable emulator/device, authorized adb state,
-#   positive operator confirmation, and read-only preflight verification of all tools and APKs.
+# - NEVER runs `adb uninstall` or `pm clear` or downgrade `-d`.
+# - Ignores inherited ANDROID_SERIAL; requires explicit `--serial <id>`.
+# - Defaults to Pantry Cards only (`--include-sidecar` opts in Sidecar to all preflight & install steps).
+# - Verifies package, version, SHA-256, signature, and certificate against an expected manifest.
+# - Separates package query errors / unreadable output from empty results.
+# - Rechecks installed versionCode & versionName at every upgrade step.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+# Ignore any inherited target selection from caller environment.
+unset ANDROID_SERIAL || true
+SERIAL=""
 MANIFEST_PATH="scripts/pantry_expected_manifest.json"
-SERIAL="${ANDROID_SERIAL:-}"
 DRY_RUN=0
 SKIP_BUILD=0
 CONFIRM_DISPOSABLE=0
-INSTALL_SIDECAR=1
+INCLUDE_SIDECAR=0
 
 usage() {
   cat <<'EOF'
 Usage: scripts/rehearse_pantry_upgrade.sh --serial <device-serial> [options]
 
 Options:
-  --serial <id>           Explicitly target an authorized disposable emulator or test device.
+  --serial <id>           Explicitly target an authorized disposable emulator or test device (required; ANDROID_SERIAL ignored).
   --manifest <path>       Expected APK manifest JSON (default: scripts/pantry_expected_manifest.json).
+  --include-sidecar       Also preflight-check and install Sidecar debug APK alongside Pantry Cards.
+  --no-sidecar            Keep default Pantry-only scope (explicit alias).
   --skip-build            Verify existing APKs instead of running Gradle assemble tasks.
-  --dry-run               Run all verifier/manifest/signature/read-only target preflights and exit 0 without installing.
+  --dry-run               Run all verifier/manifest/signature/read-only target preflights and exit 0 without mutations.
   --confirm-disposable    Non-interactive positive confirmation that target profile is disposable.
-  --no-sidecar            Skip installing Sidecar catalog debug APK alongside Pantry Cards.
   -h, --help              Show this help text.
 EOF
+}
+
+require_arg() {
+  local flag="$1"
+  local val="${2:-}"
+  if [[ -z "$val" || "$val" == -* ]]; then
+    echo "PREFLIGHT ABORT: Option '$flag' requires a non-empty value." >&2
+    exit 2
+  fi
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --serial)
-      SERIAL="${2:-}"
+      require_arg "--serial" "${2:-}"
+      SERIAL="$2"
       shift 2
       ;;
     --manifest)
-      MANIFEST_PATH="${2:-}"
+      require_arg "--manifest" "${2:-}"
+      MANIFEST_PATH="$2"
       shift 2
+      ;;
+    --include-sidecar)
+      INCLUDE_SIDECAR=1
+      shift
+      ;;
+    --no-sidecar)
+      INCLUDE_SIDECAR=0
+      shift
       ;;
     --skip-build)
       SKIP_BUILD=1
@@ -51,10 +76,6 @@ while [[ $# -gt 0 ]]; do
       ;;
     --confirm-disposable)
       CONFIRM_DISPOSABLE=1
-      shift
-      ;;
-    --no-sidecar)
-      INSTALL_SIDECAR=0
       shift
       ;;
     -h|--help)
@@ -106,7 +127,7 @@ require_tool "aapt2" "$AAPT2_BIN"
 require_tool "adb" "$ADB_BIN"
 
 if [[ -z "$SERIAL" ]]; then
-  echo "PREFLIGHT ABORT: Target device is ambiguous/unspecified. Pass --serial <disposable-emulator-or-device>." >&2
+  echo "PREFLIGHT ABORT: Explicit --serial <disposable-emulator-or-device> is required (ANDROID_SERIAL is ignored)." >&2
   exit 11
 fi
 
@@ -115,40 +136,141 @@ if [[ ! -f "$MANIFEST_PATH" ]]; then
   exit 12
 fi
 
+set +e
+MANIFEST_ENV="$("$PYTHON_BIN" - "$MANIFEST_PATH" "$INCLUDE_SIDECAR" <<'PYEOF'
+import json, re, shlex, sys
+
+path = sys.argv[1]
+include_sidecar = sys.argv[2] == "1"
+hex64 = re.compile(r"^[0-9a-fA-F]{64}$")
+
+def fail(msg):
+    sys.stderr.write(f"PREFLIGHT ABORT: Malformed or incomplete manifest ({msg}).\n")
+    sys.exit(26)
+
+def req_str(obj, key, ctx):
+    val = obj.get(key)
+    if not isinstance(val, str) or not val.strip():
+        fail(f"{ctx}.{key} must be a non-empty string")
+    return val
+
+def req_int(obj, key, ctx):
+    val = obj.get(key)
+    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+        fail(f"{ctx}.{key} must be a positive integer")
+    return val
+
+def req_sha256(obj, key, ctx):
+    val = req_str(obj, key, ctx)
+    if not hex64.match(val):
+        fail(f"{ctx}.{key} must be 64 hex characters")
+    return val.lower()
+
+try:
+    with open(path, "r", encoding="utf-8") as f:
+        m = json.load(f)
+except Exception as exc:
+    fail(f"invalid JSON: {exc}")
+
+if not isinstance(m, dict):
+    fail("root must be a JSON object")
+
+pkg_id = req_str(m, "packageId", "root")
+cert_sha = req_sha256(m, "expectedCertSha256", "root")
+
+variants = m.get("variants")
+if not isinstance(variants, list) or len(variants) != 3:
+    fail("root.variants must be a 3-element array for v10, v11, v12")
+
+codes = []
+out = [
+    f"EXPECTED_PKG={shlex.quote(pkg_id)}",
+    f"EXPECTED_CERT={shlex.quote(cert_sha)}",
+]
+expected_names = ["v10", "v11", "v12"]
+for idx, v in enumerate(variants):
+    ctx = f"variants[{idx}]"
+    if not isinstance(v, dict):
+        fail(f"{ctx} must be an object")
+    vname_key = req_str(v, "name", ctx)
+    if vname_key != expected_names[idx]:
+        fail(f"{ctx}.name must be '{expected_names[idx]}'")
+    vcode = req_int(v, "versionCode", ctx)
+    codes.append(vcode)
+    vname = req_str(v, "versionName", ctx)
+    vpath = req_str(v, "apkPath", ctx)
+    vsha = req_sha256(v, "sha256", ctx)
+    out.extend([
+        f"V{idx}_NAME={shlex.quote(vname_key)}",
+        f"V{idx}_CODE={shlex.quote(str(vcode))}",
+        f"V{idx}_VNAME={shlex.quote(vname)}",
+        f"V{idx}_PATH={shlex.quote(vpath)}",
+        f"V{idx}_SHA={shlex.quote(vsha)}",
+    ])
+
+if codes != [10, 11, 12]:
+    fail(f"variants versionCodes must strictly be [10, 11, 12], got {codes}")
+
+if include_sidecar or "sidecar" in m:
+    sc = m.get("sidecar")
+    if not isinstance(sc, dict):
+        fail("root.sidecar must be an object when present or --include-sidecar is requested")
+    sc_pkg = req_str(sc, "packageId", "sidecar")
+    sc_code = req_int(sc, "versionCode", "sidecar")
+    sc_vname = req_str(sc, "versionName", "sidecar")
+    sc_path = req_str(sc, "apkPath", "sidecar")
+    sc_sha = req_sha256(sc, "sha256", "sidecar")
+    sc_cert = req_sha256(sc, "expectedCertSha256", "sidecar")
+    out.extend([
+        f"SIDECAR_PKG={shlex.quote(sc_pkg)}",
+        f"SIDECAR_CODE={shlex.quote(str(sc_code))}",
+        f"SIDECAR_VNAME={shlex.quote(sc_vname)}",
+        f"SIDECAR_PATH={shlex.quote(sc_path)}",
+        f"SIDECAR_SHA={shlex.quote(sc_sha)}",
+        f"SIDECAR_CERT={shlex.quote(sc_cert)}",
+    ])
+
+print("\n".join(out))
+PYEOF
+)"
+MANIFEST_RC=$?
+set -e
+if [[ "$MANIFEST_RC" -ne 0 ]]; then
+  if [[ -n "$MANIFEST_ENV" ]]; then
+    printf '%s\n' "$MANIFEST_ENV" >&2
+  fi
+  exit "$MANIFEST_RC"
+fi
+eval "$MANIFEST_ENV"
+
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
-  echo "[2/7] Building Sidecar (debug) and Pantry Cards v10, v11, v12 APKs..."
-  ./gradlew --offline :app:assembleDebug \
-    :pantry-cards:assembleV10Debug \
-    :pantry-cards:assembleV11Debug \
-    :pantry-cards:assembleV12Debug --console=plain
+  if [[ "$INCLUDE_SIDECAR" -eq 1 ]]; then
+    echo "[2/7] Building Sidecar (debug) and Pantry Cards v10, v11, v12 APKs..."
+    ./gradlew --offline :app:assembleDebug \
+      :pantry-cards:assembleV10Debug \
+      :pantry-cards:assembleV11Debug \
+      :pantry-cards:assembleV12Debug --console=plain
+  else
+    echo "[2/7] Building Pantry Cards v10, v11, v12 APKs (Pantry-only scope)..."
+    ./gradlew --offline \
+      :pantry-cards:assembleV10Debug \
+      :pantry-cards:assembleV11Debug \
+      :pantry-cards:assembleV12Debug --console=plain
+  fi
 else
   echo "[2/7] Skipping Gradle build (--skip-build); validating retained APKs against manifest..."
 fi
 
-echo "[3/7] Verifying package ID, codes 10 -> 11 -> 12, exact SHA-256 digests, valid signatures & identical cert..."
-eval "$("$PYTHON_BIN" - "$MANIFEST_PATH" <<'PYEOF'
-import json, shlex, sys
-with open(sys.argv[1], "r", encoding="utf-8") as f:
-    m = json.load(f)
-print(f"EXPECTED_PKG={shlex.quote(m['packageId'])}")
-print(f"EXPECTED_CERT={shlex.quote(m['expectedCertSha256'].lower())}")
-variants = m["variants"]
-assert [v["versionCode"] for v in variants] == [10, 11, 12], "Manifest versionCodes must strictly be [10, 11, 12]"
-for idx, v in enumerate(variants):
-    print(f"V{idx}_NAME={shlex.quote(v['name'])}")
-    print(f"V{idx}_CODE={shlex.quote(str(v['versionCode']))}")
-    print(f"V{idx}_VNAME={shlex.quote(v['versionName'])}")
-    print(f"V{idx}_PATH={shlex.quote(v['apkPath'])}")
-    print(f"V{idx}_SHA={shlex.quote(v['sha256'].lower())}")
-PYEOF
-)"
+echo "[3/7] Verifying selected APKs (package, versions, SHA-256 digests, signatures & expected certificates)..."
 
 verify_apk() {
-  local expected_name="$1"
-  local expected_code="$2"
-  local expected_vname="$3"
-  local apk_path="$4"
-  local expected_sha="$5"
+  local label="$1"
+  local expected_pkg="$2"
+  local expected_code="$3"
+  local expected_vname="$4"
+  local apk_path="$5"
+  local expected_sha="$6"
+  local expected_cert="$7"
 
   if [[ ! -f "$apk_path" ]]; then
     echo "PREFLIGHT ABORT: Missing expected APK artifact: $apk_path" >&2
@@ -158,7 +280,7 @@ verify_apk() {
   local actual_sha
   actual_sha="$("$SHA256_BIN" "$apk_path" | awk '{print tolower($1)}')"
   if [[ "$actual_sha" != "$expected_sha" ]]; then
-    echo "PREFLIGHT ABORT: Digest mismatch for $expected_name ($apk_path)." >&2
+    echo "PREFLIGHT ABORT: Digest mismatch for $label ($apk_path)." >&2
     echo "  Expected: $expected_sha" >&2
     echo "  Actual:   $actual_sha" >&2
     exit 21
@@ -173,9 +295,9 @@ verify_apk() {
 
   local actual_cert
   actual_cert="$(printf '%s\n' "$sig_out" | sed -n 's/.*Signer #1 certificate SHA-256 digest: \([0-9a-fA-F]*\).*/\1/p' | tr '[:upper:]' '[:lower:]' | head -n1)"
-  if [[ -z "$actual_cert" || "$actual_cert" != "$EXPECTED_CERT" ]]; then
+  if [[ -z "$actual_cert" || "$actual_cert" != "$expected_cert" ]]; then
     echo "PREFLIGHT ABORT: Unexpected signing certificate for $apk_path." >&2
-    echo "  Expected cert SHA-256: $EXPECTED_CERT" >&2
+    echo "  Expected cert SHA-256: $expected_cert" >&2
     echo "  Actual cert SHA-256:   ${actual_cert:-<none>}" >&2
     exit 23
   fi
@@ -192,41 +314,85 @@ verify_apk() {
   actual_code="$(printf '%s\n' "$pkg_line" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
   actual_vname="$(printf '%s\n' "$pkg_line" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
 
-  if [[ "$actual_pkg" != "$EXPECTED_PKG" || "$actual_code" != "$expected_code" || "$actual_vname" != "$expected_vname" ]]; then
+  if [[ "$actual_pkg" != "$expected_pkg" || "$actual_code" != "$expected_code" || "$actual_vname" != "$expected_vname" ]]; then
     echo "PREFLIGHT ABORT: Package/version mismatch for $apk_path." >&2
-    echo "  Expected: pkg=$EXPECTED_PKG code=$expected_code vname=$expected_vname" >&2
+    echo "  Expected: pkg=$expected_pkg code=$expected_code vname=$expected_vname" >&2
     echo "  Actual:   pkg=$actual_pkg code=$actual_code vname=$actual_vname" >&2
     exit 25
   fi
 
-  echo "  VERIFIED $expected_name: pkg=$actual_pkg code=$actual_code ($actual_vname) sha256=$actual_sha cert=$actual_cert"
+  echo "  VERIFIED $label: pkg=$actual_pkg code=$actual_code ($actual_vname) sha256=$actual_sha cert=$actual_cert"
 }
 
-verify_apk "$V0_NAME" "$V0_CODE" "$V0_VNAME" "$V0_PATH" "$V0_SHA"
-verify_apk "$V1_NAME" "$V1_CODE" "$V1_VNAME" "$V1_PATH" "$V1_SHA"
-verify_apk "$V2_NAME" "$V2_CODE" "$V2_VNAME" "$V2_PATH" "$V2_SHA"
+verify_apk "$V0_NAME" "$EXPECTED_PKG" "$V0_CODE" "$V0_VNAME" "$V0_PATH" "$V0_SHA" "$EXPECTED_CERT"
+verify_apk "$V1_NAME" "$EXPECTED_PKG" "$V1_CODE" "$V1_VNAME" "$V1_PATH" "$V1_SHA" "$EXPECTED_CERT"
+verify_apk "$V2_NAME" "$EXPECTED_PKG" "$V2_CODE" "$V2_VNAME" "$V2_PATH" "$V2_SHA" "$EXPECTED_CERT"
+
+if [[ "$INCLUDE_SIDECAR" -eq 1 ]]; then
+  verify_apk "sidecar" "$SIDECAR_PKG" "$SIDECAR_CODE" "$SIDECAR_VNAME" "$SIDECAR_PATH" "$SIDECAR_SHA" "$SIDECAR_CERT"
+fi
 
 echo "[4/7] Running read-only target preflight on serial '$SERIAL'..."
-DEVICES_OUT="$("$ADB_BIN" devices)"
-TARGET_LINES="$(printf '%s\n' "$DEVICES_OUT" | awk -v s="$SERIAL" '$1 == s {print $2}')"
-MATCH_COUNT="$(printf '%s\n' "$TARGET_LINES" | sed '/^$/d' | wc -l | tr -d ' ')"
+set +e
+DEVICES_OUT="$("$ADB_BIN" devices 2>&1)"
+DEVICES_RC=$?
+set -e
+if [[ "$DEVICES_RC" -ne 0 ]]; then
+  echo "PREFLIGHT ABORT: 'adb devices' query failed (rc=$DEVICES_RC): $DEVICES_OUT" >&2
+  exit 35
+fi
+
+# Strip header/blank/daemon startup lines; require exact 1 row matching SERIAL in 'device' state.
+PARSED_DEVICES="$(printf '%s\n' "$DEVICES_OUT" | tr -d '\r' | grep -vE '^(List of devices attached|\* |$)' || true)"
+TARGET_STATES="$(printf '%s\n' "$PARSED_DEVICES" | awk -v s="$SERIAL" '$1 == s {print $2}')"
+MATCH_COUNT="$(printf '%s\n' "$TARGET_STATES" | sed '/^$/d' | wc -l | tr -d ' ')"
 
 if [[ "$MATCH_COUNT" -ne 1 ]]; then
-  echo "PREFLIGHT ABORT: Expected exactly 1 connected adb entry for '$SERIAL', found $MATCH_COUNT." >&2
+  echo "PREFLIGHT ABORT: Ambiguous or missing adb target '$SERIAL' (matched $MATCH_COUNT rows)." >&2
   exit 30
 fi
 
-TARGET_STATE="$(printf '%s\n' "$TARGET_LINES" | head -n1)"
+TARGET_STATE="$(printf '%s\n' "$TARGET_STATES" | head -n1)"
 if [[ "$TARGET_STATE" != "device" ]]; then
-  echo "PREFLIGHT ABORT: Target '$SERIAL' is not authorized/ready (state='$TARGET_STATE'). Authorize USB debugging or pick a ready disposable emulator." >&2
+  echo "PREFLIGHT ABORT: Target '$SERIAL' is not authorized/online (state='$TARGET_STATE')." >&2
   exit 31
 fi
 
-EXISTING_PKG="$("$ADB_BIN" -s "$SERIAL" shell pm list packages "$EXPECTED_PKG" | tr -d '\r' | grep -x "package:$EXPECTED_PKG" || true)"
-if [[ -n "$EXISTING_PKG" ]]; then
-  echo "PREFLIGHT ABORT: '$EXPECTED_PKG' is already installed on target '$SERIAL'." >&2
-  echo "Automatic uninstall is forbidden to protect user data. Create or switch to a fresh disposable emulator/user profile and retry." >&2
-  exit 32
+check_package_absent() {
+  local pkg="$1"
+  local pm_out pm_rc
+  set +e
+  pm_out="$("$ADB_BIN" -s "$SERIAL" shell pm list packages "$pkg" 2>&1)"
+  pm_rc=$?
+  set -e
+
+  if [[ "$pm_rc" -ne 0 ]]; then
+    echo "PREFLIGHT ABORT: Package query failed for '$pkg' on '$SERIAL' (rc=$pm_rc): $pm_out" >&2
+    exit 35
+  fi
+
+  local clean_lines line
+  clean_lines="$(printf '%s\n' "$pm_out" | tr -d '\r' | sed '/^[[:space:]]*$/d')"
+  if [[ -z "$clean_lines" ]]; then
+    return 0
+  fi
+
+  while IFS= read -r line; do
+    if [[ ! "$line" =~ ^package:[A-Za-z0-9._]+$ ]]; then
+      echo "PREFLIGHT ABORT: Unreadable package query response for '$pkg' on '$SERIAL': $line" >&2
+      exit 36
+    fi
+    if [[ "$line" == "package:$pkg" ]]; then
+      echo "PREFLIGHT ABORT: '$pkg' is already installed on target '$SERIAL'." >&2
+      echo "Automatic uninstall and pm clear are forbidden. Switch to a fresh disposable emulator/profile and retry." >&2
+      exit 32
+    fi
+  done <<< "$clean_lines"
+}
+
+check_package_absent "$EXPECTED_PKG"
+if [[ "$INCLUDE_SIDECAR" -eq 1 ]]; then
+  check_package_absent "$SIDECAR_PKG"
 fi
 
 if [[ "$CONFIRM_DISPOSABLE" -ne 1 ]]; then
@@ -234,7 +400,7 @@ if [[ "$CONFIRM_DISPOSABLE" -ne 1 ]]; then
     echo "PREFLIGHT ABORT: Positive operator confirmation required (pass --confirm-disposable or confirm interactively)." >&2
     exit 33
   fi
-  echo "Target '$SERIAL' passed read-only preflight with no pre-existing '$EXPECTED_PKG'."
+  echo "Target '$SERIAL' passed read-only preflight."
   read -r -p "Confirm '$SERIAL' is a disposable test/emulator target (type YES to proceed): " ANSWER
   if [[ "$ANSWER" != "YES" ]]; then
     echo "PREFLIGHT ABORT: Operator declined confirmation." >&2
@@ -243,37 +409,71 @@ if [[ "$CONFIRM_DISPOSABLE" -ne 1 ]]; then
 fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
-  echo "DRY-RUN PASS: All 3 Pantry APKs verified against manifest and target '$SERIAL' passed read-only preflight with zero mutations."
+  if [[ "$INCLUDE_SIDECAR" -eq 1 ]]; then
+    echo "DRY-RUN PASS (Sidecar + Pantry): All 4 APKs verified against manifest and target '$SERIAL' passed read-only preflight with zero mutations."
+  else
+    echo "DRY-RUN PASS (Pantry-only): All 3 Pantry APKs verified against manifest and target '$SERIAL' passed read-only preflight with zero mutations."
+  fi
   exit 0
 fi
 
-if [[ "$INSTALL_SIDECAR" -eq 1 ]]; then
-  CATALOG_APK="app/build/outputs/apk/debug/app-debug.apk"
-  echo "[5/7] Installing Sidecar catalog debug shell ($CATALOG_APK)..."
-  "$ADB_BIN" -s "$SERIAL" install "$CATALOG_APK"
-  "$ADB_BIN" -s "$SERIAL" shell monkey -p "com.aistudio.hearthcatalog.k7m2px" -c android.intent.category.LAUNCHER 1 >/dev/null
+verify_installed_version() {
+  local pkg="$1"
+  local expected_code="$2"
+  local expected_vname="$3"
+  local dump_out dump_rc actual_code actual_vname
+
+  set +e
+  dump_out="$("$ADB_BIN" -s "$SERIAL" shell dumpsys package "$pkg" 2>&1)"
+  dump_rc=$?
+  set -e
+
+  if [[ "$dump_rc" -ne 0 ]]; then
+    echo "UPGRADE ABORT: dumpsys package query failed for '$pkg' on '$SERIAL' (rc=$dump_rc)." >&2
+    exit 37
+  fi
+
+  actual_code="$(printf '%s\n' "$dump_out" | tr -d '\r' | sed -n 's/.*versionCode=\([0-9][0-9]*\).*/\1/p' | head -n1)"
+  actual_vname="$(printf '%s\n' "$dump_out" | tr -d '\r' | sed -n 's/.*versionName=\([^[:space:]]*\).*/\1/p' | head -n1)"
+
+  if [[ "$actual_code" != "$expected_code" || "$actual_vname" != "$expected_vname" ]]; then
+    echo "UPGRADE ABORT: Installed version mismatch for '$pkg' on '$SERIAL'." >&2
+    echo "  Expected: versionCode=$expected_code versionName=$expected_vname" >&2
+    echo "  Actual:   versionCode=${actual_code:-<none>} versionName=${actual_vname:-<none>}" >&2
+    exit 37
+  fi
+  echo "  CONFIRMED ON DEVICE: $pkg versionCode=$actual_code versionName=$actual_vname"
+}
+
+if [[ "$INCLUDE_SIDECAR" -eq 1 ]]; then
+  echo "[5/7] Installing Sidecar catalog debug shell ($SIDECAR_PATH)..."
+  "$ADB_BIN" -s "$SERIAL" install "$SIDECAR_PATH"
+  verify_installed_version "$SIDECAR_PKG" "$SIDECAR_CODE" "$SIDECAR_VNAME"
+  "$ADB_BIN" -s "$SERIAL" shell monkey -p "$SIDECAR_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 else
-  echo "[5/7] Skipping Sidecar install (--no-sidecar)."
+  echo "[5/7] Skipping Sidecar install (Pantry-only default; pass --include-sidecar to include Sidecar)."
 fi
 
-echo "[6/7] Installing Pantry Cards v10 (versionCode=10) cleanly onto fresh target..."
+echo "[6/7] Installing Pantry Cards v10 (versionCode=$V0_CODE) cleanly onto fresh target..."
 "$ADB_BIN" -s "$SERIAL" install "$V0_PATH"
-"$ADB_BIN" -s "$SERIAL" shell dumpsys package "$EXPECTED_PKG" | grep -E "versionCode=|versionName="
+verify_installed_version "$EXPECTED_PKG" "$V0_CODE" "$V0_VNAME"
 "$ADB_BIN" -s "$SERIAL" shell am force-stop "$EXPECTED_PKG"
 "$ADB_BIN" -s "$SERIAL" shell monkey -p "$EXPECTED_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 echo "  Manual check (v10): Create two distinct cards, delete one, toggle sort order."
 read -r -p "  Press Enter after verifying v10 edits & deletion..."
 
 echo "[7/7] Upgrading in-place v10 -> v11 -> v12 (no uninstall; adb install -r)..."
+verify_installed_version "$EXPECTED_PKG" "$V0_CODE" "$V0_VNAME"
 "$ADB_BIN" -s "$SERIAL" install -r "$V1_PATH"
-"$ADB_BIN" -s "$SERIAL" shell dumpsys package "$EXPECTED_PKG" | grep -E "versionCode=|versionName="
+verify_installed_version "$EXPECTED_PKG" "$V1_CODE" "$V1_VNAME"
 "$ADB_BIN" -s "$SERIAL" shell am force-stop "$EXPECTED_PKG"
 "$ADB_BIN" -s "$SERIAL" shell monkey -p "$EXPECTED_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 echo "  Manual check (v11): Verify survivor & deletion, add an aisle note to survivor card."
 read -r -p "  Press Enter after saving v11 aisle note..."
 
+verify_installed_version "$EXPECTED_PKG" "$V1_CODE" "$V1_VNAME"
 "$ADB_BIN" -s "$SERIAL" install -r "$V2_PATH"
-"$ADB_BIN" -s "$SERIAL" shell dumpsys package "$EXPECTED_PKG" | grep -E "versionCode=|versionName="
+verify_installed_version "$EXPECTED_PKG" "$V2_CODE" "$V2_VNAME"
 "$ADB_BIN" -s "$SERIAL" shell am force-stop "$EXPECTED_PKG"
 "$ADB_BIN" -s "$SERIAL" shell monkey -p "$EXPECTED_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 echo "  Manual check (v12): Confirm restored alphabetical sort, preserved edits & aisle note, no resurrected deletion, and persistence across restart."

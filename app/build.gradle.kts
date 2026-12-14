@@ -65,6 +65,7 @@ android {
     compose = true
     buildConfig = true
   }
+  testBuildType = (findProperty("sidecar.testBuildType") as? String) ?: "debug"
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false

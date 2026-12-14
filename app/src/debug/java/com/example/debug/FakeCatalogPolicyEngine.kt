@@ -73,6 +73,7 @@ class FakeCatalogPolicyEngine :
     private var staleCacheSimulated: Boolean = false
     private var grantCounter: Int = 100
     private var transferAttemptCounter: Long = 0L
+    private var scenarioGeneration: Long = 0L
     private var eventLog: MutableList<CatalogEventEntry> = mutableListOf()
 
     private val _state = MutableStateFlow(buildSnapshotLocked())
@@ -489,10 +490,12 @@ class FakeCatalogPolicyEngine :
         }
 
         val attemptId = ++transferAttemptCounter
+        val generation = scenarioGeneration
         val app = apps.firstOrNull { it.packageId == packageId }
             ?: return@synchronized TransferJob(
                 key = key,
                 attemptId = attemptId,
+                scenarioGeneration = generation,
                 appName = packageId,
                 collectionId = "",
                 targetVersionCode = 0,
@@ -511,6 +514,7 @@ class FakeCatalogPolicyEngine :
                 val failedJob = TransferJob(
                     key = key,
                     attemptId = attemptId,
+                    scenarioGeneration = generation,
                     appName = app.name,
                     collectionId = app.collectionId,
                     targetVersionCode = app.versionCode,
@@ -531,6 +535,7 @@ class FakeCatalogPolicyEngine :
                 val job = TransferJob(
                     key = key,
                     attemptId = attemptId,
+                    scenarioGeneration = generation,
                     appName = app.name,
                     collectionId = app.collectionId,
                     targetVersionCode = app.versionCode,
@@ -543,15 +548,32 @@ class FakeCatalogPolicyEngine :
                     totalBytes = app.sizeBytes,
                 )
                 transferJobs[key] = job
-                appendLogLocked("Transfer", "Started attempt #$attemptId for (${key.deviceId}, ${app.packageId}) -> v${app.versionCode}.")
+                appendLogLocked("Transfer", "Started attempt #$attemptId (gen #$generation) for (${key.deviceId}, ${app.packageId}) -> v${app.versionCode}.")
                 publishLocked()
                 return@synchronized job
             }
         }
     }
 
-    override fun advanceTransfer(key: TransferJobKey, stepFraction: Float): TransferJob? = synchronized(lock) {
+    override fun advanceTransfer(
+        key: TransferJobKey,
+        stepFraction: Float,
+        expectedAttemptId: Long?,
+        expectedGeneration: Long?,
+    ): TransferJob? = synchronized(lock) {
+        if (expectedGeneration != null && scenarioGeneration != expectedGeneration) {
+            appendLogLocked("Transfer", "Ignored stale advance (gen #$expectedGeneration != active gen #$scenarioGeneration) for (${key.deviceId}, ${key.packageId}).")
+            return@synchronized null
+        }
         val current = transferJobs[key] ?: return@synchronized null
+        if (expectedAttemptId != null && current.attemptId != expectedAttemptId) {
+            appendLogLocked("Transfer", "Ignored stale advance (attempt #$expectedAttemptId != active attempt #${current.attemptId}) for (${key.deviceId}, ${key.packageId}).")
+            return@synchronized null
+        }
+        if (expectedGeneration != null && current.scenarioGeneration != expectedGeneration) {
+            appendLogLocked("Transfer", "Ignored stale advance (job gen #${current.scenarioGeneration} != expected #$expectedGeneration) for (${key.deviceId}, ${key.packageId}).")
+            return@synchronized null
+        }
         if (current.isTerminal || current.stage == TransferStage.AWAITING_INSTALL_CONFIRM) {
             return@synchronized current
         }
@@ -634,8 +656,24 @@ class FakeCatalogPolicyEngine :
         updated
     }
 
-    override fun cancelTransfer(key: TransferJobKey): TransferJob? = synchronized(lock) {
+    override fun cancelTransfer(
+        key: TransferJobKey,
+        expectedAttemptId: Long?,
+        expectedGeneration: Long?,
+    ): TransferJob? = synchronized(lock) {
+        if (expectedGeneration != null && scenarioGeneration != expectedGeneration) {
+            appendLogLocked("Transfer", "Ignored stale cancel (gen #$expectedGeneration != active gen #$scenarioGeneration) for (${key.deviceId}, ${key.packageId}).")
+            return@synchronized null
+        }
         val current = transferJobs[key] ?: return@synchronized null
+        if (expectedAttemptId != null && current.attemptId != expectedAttemptId) {
+            appendLogLocked("Transfer", "Ignored stale cancel (attempt #$expectedAttemptId != active attempt #${current.attemptId}) for (${key.deviceId}, ${key.packageId}).")
+            return@synchronized null
+        }
+        if (expectedGeneration != null && current.scenarioGeneration != expectedGeneration) {
+            appendLogLocked("Transfer", "Ignored stale cancel (job gen #${current.scenarioGeneration} != expected #$expectedGeneration) for (${key.deviceId}, ${key.packageId}).")
+            return@synchronized null
+        }
         if (current.isTerminal) return@synchronized current
         val cancelled = current.copy(
             stage = TransferStage.CANCELLED,
@@ -643,7 +681,7 @@ class FakeCatalogPolicyEngine :
             statusMessage = "Transfer cancelled by user. Any prior installed version remains intact.",
         )
         transferJobs[key] = cancelled
-        appendLogLocked("Transfer", "Cancelled job (${key.deviceId}, ${key.packageId}).")
+        appendLogLocked("Transfer", "Cancelled job (${key.deviceId}, ${key.packageId}) attempt #${current.attemptId}.")
         publishLocked()
         cancelled
     }
@@ -657,16 +695,25 @@ class FakeCatalogPolicyEngine :
         key: TransferJobKey,
         expectedAttemptId: Long,
         userCancelled: Boolean,
+        expectedGeneration: Long?,
     ): InstallOutcome = synchronized(lock) {
+        if (expectedGeneration != null && scenarioGeneration != expectedGeneration) {
+            val reason = "Stale transfer generation (callback gen #$expectedGeneration != active gen #$scenarioGeneration). Replacement state left intact."
+            appendLogLocked("Installer", "Rejected stale generation #$expectedGeneration for (${key.deviceId}, ${key.packageId}).")
+            publishLocked()
+            return@synchronized InstallOutcome.Rejected(FailureStage.INSTALLER, reason)
+        }
         val current = transferJobs[key]
             ?: return@synchronized InstallOutcome.Rejected(
                 FailureStage.INSTALLER,
                 "No pending transfer found for (${key.deviceId}, ${key.packageId}).",
             )
 
-        // 1. Bind confirmation strictly to a specific transfer attempt so stale/superseded callbacks
+        // 1. Bind confirmation strictly to a specific transfer attempt & generation so stale/superseded callbacks
         //    cannot hijack a replacement job or mutate unrelated state.
-        if (current.attemptId != expectedAttemptId) {
+        if (current.attemptId != expectedAttemptId ||
+            (expectedGeneration != null && current.scenarioGeneration != expectedGeneration)
+        ) {
             val reason = "Superseded transfer prompt (callback attempt #$expectedAttemptId != active attempt #${current.attemptId}). Existing job left intact."
             appendLogLocked("Installer", "Rejected stale attempt #$expectedAttemptId for (${key.deviceId}, ${key.packageId}).")
             publishLocked()
@@ -813,6 +860,7 @@ class FakeCatalogPolicyEngine :
     }
 
     override fun resetScenario() = synchronized(lock) {
+        scenarioGeneration++
         nowOffsetMillis = 0L
         transferJobs = linkedMapOf()
         grants = linkedMapOf()
@@ -822,11 +870,12 @@ class FakeCatalogPolicyEngine :
         staleCacheSimulated = false
         installedCopiesNote = null
         devices = devices.mapValues { (_, d) -> d.copy(isOffline = false) }.toMutableMap()
-        appendLogLocked("Reset", "Reset transient scenario (clock, jobs, grants, faults, offline flags).")
+        appendLogLocked("Reset", "Reset transient scenario -> gen #$scenarioGeneration (attempt counter kept monotonic at #$transferAttemptCounter).")
         publishLocked()
     }
 
     override fun resetAll() = synchronized(lock) {
+        scenarioGeneration++
         nowOffsetMillis = 0L
         activeDeviceId = SyntheticSeedFixtures.DEVICE_ROWAN_PHONE
         devices = SyntheticSeedFixtures.seedDevices().toMutableMap()
@@ -842,12 +891,12 @@ class FakeCatalogPolicyEngine :
         activeFault = FaultType.NONE
         staleCacheSimulated = false
         grantCounter = 100
-        transferAttemptCounter = 0L
+        // Note: transferAttemptCounter NEVER resets so prior attempts cannot collide across resets.
         eventLog = mutableListOf(
             CatalogEventEntry(
                 timestampMillis = SyntheticSeedFixtures.BASE_TIME_MILLIS,
                 category = "Init",
-                message = "Seeded Rowan (Phone + Tablet in Home & Garden) and Jules (Phone in Home).",
+                message = "Seeded Rowan (Phone + Tablet in Home & Garden) and Jules (Phone in Home) [gen #$scenarioGeneration].",
             )
         )
         publishLocked()
@@ -912,6 +961,7 @@ class FakeCatalogPolicyEngine :
             staleCacheSimulated = staleCacheSimulated,
             eventLog = eventLog.toList(),
             isRehearsalBuild = true,
+            scenarioGeneration = scenarioGeneration,
         )
     }
 

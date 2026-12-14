@@ -61,8 +61,17 @@ interface AccessAuthorizationService {
  */
 interface ArtifactRetrievalService {
     fun startOrResumeTransfer(deviceId: String, packageId: String): TransferJob
-    fun advanceTransfer(key: TransferJobKey, stepFraction: Float = 0.35f): TransferJob?
-    fun cancelTransfer(key: TransferJobKey): TransferJob?
+    fun advanceTransfer(
+        key: TransferJobKey,
+        stepFraction: Float = 0.35f,
+        expectedAttemptId: Long? = null,
+        expectedGeneration: Long? = null,
+    ): TransferJob?
+    fun cancelTransfer(
+        key: TransferJobKey,
+        expectedAttemptId: Long? = null,
+        expectedGeneration: Long? = null,
+    ): TransferJob?
     fun retryTransfer(key: TransferJobKey): TransferJob?
 }
 
@@ -81,6 +90,7 @@ interface PackageInstallPort {
         key: TransferJobKey,
         expectedAttemptId: Long,
         userCancelled: Boolean = false,
+        expectedGeneration: Long? = null,
     ): InstallOutcome
 }
 

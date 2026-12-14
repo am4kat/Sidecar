@@ -86,21 +86,25 @@ fun CatalogAppRoot(
     if (pendingPrompt != null &&
         pendingJob != null &&
         pendingJob.attemptId == pendingPrompt.attemptId &&
+        pendingJob.scenarioGeneration == pendingPrompt.scenarioGeneration &&
+        pendingPrompt.scenarioGeneration == snapshot.scenarioGeneration &&
         pendingPrompt.key.deviceId == snapshot.activeDevice?.deviceId
     ) {
-        SimulatedInstallPromptDialog(
-            appName = pendingJob.appName,
-            versionName = pendingJob.targetVersionName,
-            deviceLabel = snapshot.activeDevice.label,
-            deviceId = pendingPrompt.key.deviceId,
-            publisher = uiState.discovery.updatesAvailable
-                .plus(uiState.discovery.otherApps)
-                .firstOrNull { it.packageId == pendingPrompt.key.packageId }
-                ?.publisher ?: "Authorized Collection Publisher",
-            onConfirmInstall = { viewModel.resolveInstallPrompt(pendingPrompt, userCancelled = false) },
-            onCancelInstall = { viewModel.resolveInstallPrompt(pendingPrompt, userCancelled = true) },
-            onDismiss = viewModel::dismissInstallPrompt,
-        )
+        androidx.compose.runtime.key(pendingPrompt.key, pendingPrompt.attemptId, pendingPrompt.scenarioGeneration) {
+            SimulatedInstallPromptDialog(
+                appName = pendingJob.appName,
+                versionName = pendingJob.targetVersionName,
+                deviceLabel = snapshot.activeDevice.label,
+                deviceId = pendingPrompt.key.deviceId,
+                publisher = uiState.discovery.updatesAvailable
+                    .plus(uiState.discovery.otherApps)
+                    .firstOrNull { it.packageId == pendingPrompt.key.packageId }
+                    ?.publisher ?: "Authorized Collection Publisher",
+                onConfirmInstall = { viewModel.resolveInstallPrompt(pendingPrompt, userCancelled = false) },
+                onCancelInstall = { viewModel.resolveInstallPrompt(pendingPrompt, userCancelled = true) },
+                onDismiss = { viewModel.dismissInstallPrompt(pendingPrompt) },
+            )
+        }
     }
 
     EnvironmentFactory.RehearsalModalDrawer(

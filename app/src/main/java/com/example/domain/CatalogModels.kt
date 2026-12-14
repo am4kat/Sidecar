@@ -129,11 +129,13 @@ enum class TransferStage {
 data class PendingInstallPrompt(
     val key: TransferJobKey,
     val attemptId: Long,
+    val scenarioGeneration: Long = 1L,
 )
 
 data class TransferJob(
     val key: TransferJobKey,
     val attemptId: Long = 1L,
+    val scenarioGeneration: Long = 1L,
     val appName: String,
     val collectionId: String,
     val targetVersionCode: Int,
@@ -199,4 +201,5 @@ data class CatalogPolicySnapshot(
     val staleCacheSimulated: Boolean,
     val eventLog: List<CatalogEventEntry>,
     val isRehearsalBuild: Boolean,
+    val scenarioGeneration: Long = 1L,
 )

@@ -63,7 +63,40 @@ class CatalogViewModel(
     private val _feedbackBanner = MutableStateFlow<String?>(null)
     private val _pendingInstallPrompt = MutableStateFlow<PendingInstallPrompt?>(null)
 
-    private val activeRunners = mutableMapOf<TransferJobKey, Job>()
+    private data class RunnerToken(
+        val key: TransferJobKey,
+        val attemptId: Long,
+        val scenarioGeneration: Long,
+    )
+
+    private data class ActiveRunner(
+        val token: RunnerToken,
+        val job: Job,
+    )
+
+    private val activeRunners = mutableMapOf<TransferJobKey, ActiveRunner>()
+    private var observedGeneration: Long = environment.state.value.scenarioGeneration
+
+    init {
+        viewModelScope.launch {
+            environment.state.collect { snapshot ->
+                if (snapshot.scenarioGeneration != observedGeneration) {
+                    observedGeneration = snapshot.scenarioGeneration
+                    invalidateOutstandingWorkForReset()
+                }
+            }
+        }
+    }
+
+    private fun invalidateOutstandingWorkForReset() {
+        val runners = activeRunners.values.toList()
+        activeRunners.clear()
+        runners.forEach { it.job.cancel() }
+        val currentPrompt = _pendingInstallPrompt.value
+        if (currentPrompt != null && currentPrompt.scenarioGeneration != observedGeneration) {
+            _pendingInstallPrompt.value = null
+        }
+    }
 
     val uiState: StateFlow<CatalogUiState> = combine(
         environment.state,
@@ -106,11 +139,13 @@ class CatalogViewModel(
         val scopedPrompt = prompt?.takeIf { p ->
             val job = snapshot.transferJobs[p.key]
             p.key.deviceId == deviceId &&
+                p.scenarioGeneration == snapshot.scenarioGeneration &&
                 job != null &&
                 job.attemptId == p.attemptId &&
+                job.scenarioGeneration == p.scenarioGeneration &&
                 job.stage == TransferStage.AWAITING_INSTALL_CONFIRM
         }
-        if (prompt != null && scopedPrompt == null) {
+        if (prompt != null && scopedPrompt == null && _pendingInstallPrompt.value == prompt) {
             _pendingInstallPrompt.value = null
         }
 
@@ -174,82 +209,189 @@ class CatalogViewModel(
             return
         }
         if (autoAdvance) {
-            launchTransferStepper(job.key)
+            launchTransferStepper(job.key, job.attemptId, job.scenarioGeneration)
         }
     }
 
     fun stepTransferOnce(key: TransferJobKey) {
-        val updated = environment.retrieval.advanceTransfer(key, stepFraction = 0.45f)
-        if (updated?.stage == TransferStage.AWAITING_INSTALL_CONFIRM) {
-            _pendingInstallPrompt.value = PendingInstallPrompt(key, updated.attemptId)
-        } else if (updated?.stage == TransferStage.FAILED) {
+        val snap = environment.state.value
+        val target = snap.transferJobs[key] ?: return
+        val updated = environment.retrieval.advanceTransfer(
+            key = key,
+            stepFraction = 0.45f,
+            expectedAttemptId = target.attemptId,
+            expectedGeneration = target.scenarioGeneration,
+        ) ?: return
+        val afterSnap = environment.state.value
+        if (afterSnap.scenarioGeneration != target.scenarioGeneration ||
+            updated.attemptId != target.attemptId ||
+            updated.scenarioGeneration != target.scenarioGeneration
+        ) {
+            return
+        }
+        if (updated.stage == TransferStage.AWAITING_INSTALL_CONFIRM) {
+            _pendingInstallPrompt.value = PendingInstallPrompt(key, updated.attemptId, updated.scenarioGeneration)
+        } else if (updated.stage == TransferStage.FAILED) {
             _feedbackBanner.value = updated.statusMessage
         }
     }
 
-    private fun launchTransferStepper(key: TransferJobKey) {
-        if (activeRunners[key]?.isActive == true) return
-        activeRunners[key] = viewModelScope.launch {
-            var current: TransferJob? = environment.state.value.transferJobs[key]
-            while (current != null && !current.isTerminal && current.stage != TransferStage.AWAITING_INSTALL_CONFIRM) {
-                delay(450L)
-                current = environment.retrieval.advanceTransfer(key, stepFraction = 0.35f)
-            }
-            if (current?.stage == TransferStage.AWAITING_INSTALL_CONFIRM) {
-                _pendingInstallPrompt.value = PendingInstallPrompt(key, current.attemptId)
-            } else if (current?.stage == TransferStage.FAILED) {
-                _feedbackBanner.value = current.statusMessage
-            }
+    private fun launchTransferStepper(
+        key: TransferJobKey,
+        attemptId: Long,
+        scenarioGeneration: Long,
+    ) {
+        val token = RunnerToken(key, attemptId, scenarioGeneration)
+        val existing = activeRunners[key]
+        if (existing != null) {
+            if (existing.token == token && existing.job.isActive) return
+            existing.job.cancel()
             activeRunners.remove(key)
         }
+
+        val runnerJob = viewModelScope.launch {
+            try {
+                var current: TransferJob? = environment.state.value.transferJobs[key]
+                while (
+                    current != null &&
+                    current.attemptId == attemptId &&
+                    current.scenarioGeneration == scenarioGeneration &&
+                    environment.state.value.scenarioGeneration == scenarioGeneration &&
+                    !current.isTerminal &&
+                    current.stage != TransferStage.AWAITING_INSTALL_CONFIRM
+                ) {
+                    delay(450L)
+                    val preStepSnap = environment.state.value
+                    val preStepJob = preStepSnap.transferJobs[key]
+                    if (preStepSnap.scenarioGeneration != scenarioGeneration ||
+                        preStepJob == null ||
+                        preStepJob.attemptId != attemptId ||
+                        preStepJob.scenarioGeneration != scenarioGeneration
+                    ) {
+                        current = null
+                        break
+                    }
+                    current = environment.retrieval.advanceTransfer(
+                        key = key,
+                        stepFraction = 0.35f,
+                        expectedAttemptId = attemptId,
+                        expectedGeneration = scenarioGeneration,
+                    )
+                }
+
+                val postSnap = environment.state.value
+                val liveJob = postSnap.transferJobs[key]
+                if (current != null &&
+                    postSnap.scenarioGeneration == scenarioGeneration &&
+                    liveJob != null &&
+                    liveJob.attemptId == attemptId &&
+                    liveJob.scenarioGeneration == scenarioGeneration
+                ) {
+                    if (liveJob.stage == TransferStage.AWAITING_INSTALL_CONFIRM) {
+                        _pendingInstallPrompt.value = PendingInstallPrompt(key, attemptId, scenarioGeneration)
+                    } else if (liveJob.stage == TransferStage.FAILED) {
+                        _feedbackBanner.value = liveJob.statusMessage
+                    }
+                }
+            } finally {
+                if (activeRunners[key]?.token == token) {
+                    activeRunners.remove(key)
+                }
+            }
+        }
+        activeRunners[key] = ActiveRunner(token, runnerJob)
     }
 
-    fun cancelTransfer(key: TransferJobKey) {
-        activeRunners.remove(key)?.cancel()
-        if (_pendingInstallPrompt.value?.key == key) {
+    fun cancelTransfer(
+        key: TransferJobKey,
+        expectedAttemptId: Long? = null,
+        expectedGeneration: Long? = null,
+    ) {
+        val snap = environment.state.value
+        val liveJob = snap.transferJobs[key]
+        val targetAttemptId = expectedAttemptId ?: liveJob?.attemptId
+        val targetGeneration = expectedGeneration ?: liveJob?.scenarioGeneration ?: snap.scenarioGeneration
+
+        if (activeRunners[key]?.token?.let {
+                it.attemptId == targetAttemptId && it.scenarioGeneration == targetGeneration
+            } == true
+        ) {
+            activeRunners.remove(key)?.job?.cancel()
+        }
+
+        val currentPrompt = _pendingInstallPrompt.value
+        if (currentPrompt != null &&
+            currentPrompt.key == key &&
+            currentPrompt.attemptId == targetAttemptId &&
+            currentPrompt.scenarioGeneration == targetGeneration
+        ) {
             _pendingInstallPrompt.value = null
         }
-        val cancelled = environment.retrieval.cancelTransfer(key)
+
+        val cancelled = environment.retrieval.cancelTransfer(
+            key = key,
+            expectedAttemptId = targetAttemptId,
+            expectedGeneration = targetGeneration,
+        )
         if (cancelled != null) {
             _feedbackBanner.value = cancelled.statusMessage
         }
     }
 
     fun retryTransfer(key: TransferJobKey, autoAdvance: Boolean = true) {
-        activeRunners.remove(key)?.cancel()
+        activeRunners.remove(key)?.job?.cancel()
         if (_pendingInstallPrompt.value?.key == key) {
             _pendingInstallPrompt.value = null
         }
         val retried = environment.retrieval.retryTransfer(key)
         if (retried != null && retried.stage != TransferStage.FAILED && autoAdvance) {
-            launchTransferStepper(key)
+            launchTransferStepper(retried.key, retried.attemptId, retried.scenarioGeneration)
         } else if (retried?.stage == TransferStage.FAILED) {
             _feedbackBanner.value = retried.statusMessage
         }
     }
 
     fun openInstallPrompt(key: TransferJobKey) {
-        val job = environment.state.value.transferJobs[key] ?: return
-        if (job.stage == TransferStage.AWAITING_INSTALL_CONFIRM) {
-            _pendingInstallPrompt.value = PendingInstallPrompt(key, job.attemptId)
+        val snap = environment.state.value
+        val job = snap.transferJobs[key] ?: return
+        if (job.stage == TransferStage.AWAITING_INSTALL_CONFIRM &&
+            job.scenarioGeneration == snap.scenarioGeneration
+        ) {
+            _pendingInstallPrompt.value = PendingInstallPrompt(key, job.attemptId, job.scenarioGeneration)
         }
     }
 
-    fun dismissInstallPrompt() {
-        _pendingInstallPrompt.value = null
+    fun dismissInstallPrompt(prompt: PendingInstallPrompt) {
+        if (_pendingInstallPrompt.value == prompt) {
+            _pendingInstallPrompt.value = null
+        }
     }
 
     fun resolveInstallPrompt(prompt: PendingInstallPrompt, userCancelled: Boolean) {
-        _pendingInstallPrompt.value = null
+        val snap = environment.state.value
+        val liveJob = snap.transferJobs[prompt.key]
+        val isCurrentPrompt = _pendingInstallPrompt.value == prompt
+        val matchesLiveAttempt = snap.scenarioGeneration == prompt.scenarioGeneration &&
+            liveJob != null &&
+            liveJob.attemptId == prompt.attemptId &&
+            liveJob.scenarioGeneration == prompt.scenarioGeneration
+
+        if (isCurrentPrompt) {
+            _pendingInstallPrompt.value = null
+        }
+
         val outcome = environment.installer.confirmSystemInstall(
             key = prompt.key,
             expectedAttemptId = prompt.attemptId,
             userCancelled = userCancelled,
+            expectedGeneration = prompt.scenarioGeneration,
         )
-        _feedbackBanner.value = when (outcome) {
-            is InstallOutcome.Installed -> outcome.message
-            is InstallOutcome.Cancelled -> outcome.message
-            is InstallOutcome.Rejected -> "${outcome.stage.name}: ${outcome.reason}"
+        if (matchesLiveAttempt || _pendingInstallPrompt.value == null) {
+            _feedbackBanner.value = when (outcome) {
+                is InstallOutcome.Installed -> outcome.message
+                is InstallOutcome.Cancelled -> outcome.message
+                is InstallOutcome.Rejected -> "${outcome.stage.name}: ${outcome.reason}"
+            }
         }
     }
 

@@ -48,6 +48,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -171,6 +173,41 @@ class PantryController(
     }
 }
 
+private data class EditorDraft(
+    val isOpen: Boolean = false,
+    val editingCardId: String? = null,
+    val title: String = "",
+    val quantity: String = "",
+    val category: String = "Dry Goods",
+    val aisleNote: String = "",
+    val preservedAisleNote: String? = null,
+)
+
+private val EditorDraftSaver = listSaver<EditorDraft, Any?>(
+    save = { draft ->
+        listOf(
+            draft.isOpen,
+            draft.editingCardId,
+            draft.title,
+            draft.quantity,
+            draft.category,
+            draft.aisleNote,
+            draft.preservedAisleNote,
+        )
+    },
+    restore = { raw ->
+        EditorDraft(
+            isOpen = raw[0] as Boolean,
+            editingCardId = raw[1] as String?,
+            title = raw[2] as String,
+            quantity = raw[3] as String,
+            category = raw[4] as String,
+            aisleNote = raw[5] as String,
+            preservedAisleNote = raw[6] as String?,
+        )
+    },
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PantryCardsScreen(
@@ -179,25 +216,25 @@ fun PantryCardsScreen(
     variantLabel: String,
 ) {
     val controller = remember(store, variantCode) { PantryController(store, variantCode) }
-    var editingCard by remember { mutableStateOf<PantryCard?>(null) }
-    var showEditor by remember { mutableStateOf(false) }
+    var editorDraft by rememberSaveable(stateSaver = EditorDraftSaver) { mutableStateOf(EditorDraft()) }
 
     val state = controller.loadResult
 
-    if (showEditor) {
+    if (editorDraft.isOpen) {
         CardEditorDialog(
-            initial = editingCard,
+            draft = editorDraft,
             showAisleNoteField = variantCode == 11,
-            onDismiss = { showEditor = false },
-            onSave = { title, quantity, category, aisleNote ->
+            onDraftChange = { editorDraft = it },
+            onDismiss = { editorDraft = EditorDraft() },
+            onSave = {
                 controller.upsertCard(
-                    existingId = editingCard?.id,
-                    title = title,
-                    quantity = quantity,
-                    category = category,
-                    aisleNoteInput = aisleNote,
+                    existingId = editorDraft.editingCardId,
+                    title = editorDraft.title,
+                    quantity = editorDraft.quantity,
+                    category = editorDraft.category,
+                    aisleNoteInput = editorDraft.aisleNote,
                 )
-                showEditor = false
+                editorDraft = EditorDraft()
             },
         )
     }
@@ -239,8 +276,15 @@ fun PantryCardsScreen(
             if (state is StoreLoadResult.Ready) {
                 FloatingActionButton(
                     onClick = {
-                        editingCard = null
-                        showEditor = true
+                        editorDraft = EditorDraft(
+                            isOpen = true,
+                            editingCardId = null,
+                            title = "",
+                            quantity = "",
+                            category = "Dry Goods",
+                            aisleNote = "",
+                            preservedAisleNote = null,
+                        )
                     },
                     modifier = Modifier.testTag("pantry_add_fab"),
                 ) {
@@ -300,8 +344,15 @@ fun PantryCardsScreen(
                                     card = card,
                                     crampedRegression = variantCode == 11,
                                     onEdit = {
-                                        editingCard = card
-                                        showEditor = true
+                                        editorDraft = EditorDraft(
+                                            isOpen = true,
+                                            editingCardId = card.id,
+                                            title = card.title,
+                                            quantity = card.quantity,
+                                            category = card.category,
+                                            aisleNote = card.aisleNote ?: "",
+                                            preservedAisleNote = card.aisleNote,
+                                        )
                                     },
                                     onDelete = { controller.deleteCard(card.id) },
                                 )
@@ -473,16 +524,12 @@ private fun PantryCardItem(
 
 @Composable
 private fun CardEditorDialog(
-    initial: PantryCard?,
+    draft: EditorDraft,
     showAisleNoteField: Boolean,
+    onDraftChange: (EditorDraft) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (title: String, quantity: String, category: String, aisleNote: String?) -> Unit,
+    onSave: () -> Unit,
 ) {
-    var title by remember(initial) { mutableStateOf(initial?.title ?: "") }
-    var quantity by remember(initial) { mutableStateOf(initial?.quantity ?: "") }
-    var category by remember(initial) { mutableStateOf(initial?.category ?: "Dry Goods") }
-    var aisleNote by remember(initial) { mutableStateOf(initial?.aisleNote ?: "") }
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -506,7 +553,7 @@ private fun CardEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = if (initial == null) "Add pantry card" else "Edit pantry card",
+                    text = if (draft.editingCardId == null) "Add pantry card" else "Edit pantry card",
                     style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.semantics { heading() },
                 )
@@ -519,8 +566,8 @@ private fun CardEditorDialog(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
+                        value = draft.title,
+                        onValueChange = { onDraftChange(draft.copy(title = it)) },
                         label = { Text("Item title") },
                         singleLine = true,
                         modifier = Modifier
@@ -528,8 +575,8 @@ private fun CardEditorDialog(
                             .testTag("editor_title_input"),
                     )
                     OutlinedTextField(
-                        value = quantity,
-                        onValueChange = { quantity = it },
+                        value = draft.quantity,
+                        onValueChange = { onDraftChange(draft.copy(quantity = it)) },
                         label = { Text("Quantity") },
                         singleLine = true,
                         modifier = Modifier
@@ -537,8 +584,8 @@ private fun CardEditorDialog(
                             .testTag("editor_quantity_input"),
                     )
                     OutlinedTextField(
-                        value = category,
-                        onValueChange = { category = it },
+                        value = draft.category,
+                        onValueChange = { onDraftChange(draft.copy(category = it)) },
                         label = { Text("Category") },
                         singleLine = true,
                         modifier = Modifier
@@ -547,17 +594,17 @@ private fun CardEditorDialog(
                     )
                     if (showAisleNoteField) {
                         OutlinedTextField(
-                            value = aisleNote,
-                            onValueChange = { aisleNote = it },
+                            value = draft.aisleNote,
+                            onValueChange = { onDraftChange(draft.copy(aisleNote = it)) },
                             label = { Text("Aisle note (v11)") },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("editor_aisle_note_input"),
                         )
-                    } else if (!initial?.aisleNote.isNullOrBlank()) {
+                    } else if (!draft.preservedAisleNote.isNullOrBlank()) {
                         Text(
-                            text = "Preserved v11 aisle note: ${initial.aisleNote}",
+                            text = "Preserved v11 aisle note: ${draft.preservedAisleNote}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.testTag("editor_preserved_aisle_note"),
@@ -577,8 +624,8 @@ private fun CardEditorDialog(
                         Text("Cancel")
                     }
                     Button(
-                        onClick = { onSave(title, quantity, category, aisleNote) },
-                        enabled = title.isNotBlank() && quantity.isNotBlank(),
+                        onClick = onSave,
+                        enabled = draft.title.isNotBlank() && draft.quantity.isNotBlank(),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("editor_save_button"),
