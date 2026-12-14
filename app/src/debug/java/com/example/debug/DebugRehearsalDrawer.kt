@@ -78,7 +78,10 @@ fun DebugStatusBanner(
             .fillMaxWidth()
             .statusBarsPadding()
             .minimumInteractiveComponentSize()
-            .clickable(onClick = onOpenDrawer)
+            .clickable(
+                onClickLabel = "Open Demo Drawer",
+                onClick = onOpenDrawer,
+            )
             .testTag("rehearsal_status_banner"),
         color = MaterialTheme.colorScheme.secondaryContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -209,9 +212,8 @@ fun DebugRehearsalDrawer(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -238,6 +240,16 @@ fun DebugRehearsalDrawer(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
 
                     HorizontalDivider()
                     Text("Act as Persona / Device", style = MaterialTheme.typography.titleSmall)
@@ -389,6 +401,49 @@ fun DebugRehearsalDrawer(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("fault_chip_${fault.name.lowercase()}"),
+                            )
+                        }
+                    }
+
+                    HorizontalDivider()
+                    Text("Read-Only Rehearsal Summary", style = MaterialTheme.typography.titleSmall)
+                    val jobsList = snapshot.transferJobs.values
+                    val installedCount = jobsList.count { it.stage == com.example.domain.TransferStage.INSTALLED }
+                    val pendingCount = jobsList.count {
+                        it.stage == com.example.domain.TransferStage.DOWNLOADING ||
+                            it.stage == com.example.domain.TransferStage.AUTHORIZING ||
+                            it.stage == com.example.domain.TransferStage.VERIFYING ||
+                            it.stage == com.example.domain.TransferStage.AWAITING_INSTALL_CONFIRM
+                    }
+                    val rejectedOrFailedCount = jobsList.count { it.stage == com.example.domain.TransferStage.FAILED }
+                    val cancelledCount = jobsList.count { it.stage == com.example.domain.TransferStage.CANCELLED }
+                    val activeColsCount = snapshot.allCollections.count { !it.isWithdrawn }
+                    val activeRole = snapshot.activeDevice?.role?.name ?: "NONE"
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("rehearsal_progression_summary"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "Session role: $activeRole · Active collections: $activeColsCount/${snapshot.allCollections.size}",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Text(
+                                text = "Verification outcomes — Installed: $installedCount · Pending: $pendingCount · Rejected: $rejectedOrFailedCount · Cancelled: $cancelledCount",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "Companion fixture path: Pantry Cards v10 -> v11 -> v12 rescue schema",
+                                style = MonoCodeStyle,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }

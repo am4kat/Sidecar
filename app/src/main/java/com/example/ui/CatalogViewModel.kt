@@ -13,6 +13,7 @@ import com.example.domain.CatalogEnvironment
 import com.example.domain.CatalogPolicySnapshot
 import com.example.domain.DiscoverySnapshot
 import com.example.domain.InstallOutcome
+import com.example.domain.PendingInstallPrompt
 import com.example.domain.RedemptionResult
 import com.example.domain.TransferJob
 import com.example.domain.TransferJobKey
@@ -43,7 +44,7 @@ data class CatalogUiState(
     val softGlassNav: Boolean = true,
     val darkThemeOverride: Boolean? = null,
     val feedbackBanner: String? = null,
-    val pendingInstallPromptKey: TransferJobKey? = null,
+    val pendingInstallPrompt: PendingInstallPrompt? = null,
 )
 
 class CatalogViewModel(
@@ -60,7 +61,7 @@ class CatalogViewModel(
     private val _softGlassNav = MutableStateFlow(savedStateHandle[KEY_GLASS] ?: true)
     private val _darkThemeOverride = MutableStateFlow<Boolean?>(null)
     private val _feedbackBanner = MutableStateFlow<String?>(null)
-    private val _pendingInstallPromptKey = MutableStateFlow<TransferJobKey?>(null)
+    private val _pendingInstallPrompt = MutableStateFlow<PendingInstallPrompt?>(null)
 
     private val activeRunners = mutableMapOf<TransferJobKey, Job>()
 
@@ -73,7 +74,7 @@ class CatalogViewModel(
         _softGlassNav,
         _darkThemeOverride,
         _feedbackBanner,
-        _pendingInstallPromptKey,
+        _pendingInstallPrompt,
     ) { values ->
         val snapshot = values[0] as CatalogPolicySnapshot
         val tab = values[1] as CatalogTab
@@ -83,7 +84,7 @@ class CatalogViewModel(
         val glass = values[5] as Boolean
         val darkOverride = values[6] as Boolean?
         val feedback = values[7] as String?
-        val promptKey = values[8] as TransferJobKey?
+        val prompt = values[8] as PendingInstallPrompt?
 
         val deviceId = snapshot.activeDevice?.deviceId.orEmpty()
         val discovery = if (deviceId.isNotEmpty()) {
@@ -102,12 +103,15 @@ class CatalogViewModel(
             savedStateHandle[KEY_PKG] = null
         }
 
-        val scopedPromptKey = promptKey?.takeIf {
-            it.deviceId == deviceId &&
-                snapshot.transferJobs[it]?.stage == TransferStage.AWAITING_INSTALL_CONFIRM
+        val scopedPrompt = prompt?.takeIf { p ->
+            val job = snapshot.transferJobs[p.key]
+            p.key.deviceId == deviceId &&
+                job != null &&
+                job.attemptId == p.attemptId &&
+                job.stage == TransferStage.AWAITING_INSTALL_CONFIRM
         }
-        if (promptKey != null && scopedPromptKey == null) {
-            _pendingInstallPromptKey.value = null
+        if (prompt != null && scopedPrompt == null) {
+            _pendingInstallPrompt.value = null
         }
 
         CatalogUiState(
@@ -121,7 +125,7 @@ class CatalogViewModel(
             softGlassNav = glass,
             darkThemeOverride = darkOverride,
             feedbackBanner = feedback,
-            pendingInstallPromptKey = scopedPromptKey,
+            pendingInstallPrompt = scopedPrompt,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -177,7 +181,7 @@ class CatalogViewModel(
     fun stepTransferOnce(key: TransferJobKey) {
         val updated = environment.retrieval.advanceTransfer(key, stepFraction = 0.45f)
         if (updated?.stage == TransferStage.AWAITING_INSTALL_CONFIRM) {
-            _pendingInstallPromptKey.value = key
+            _pendingInstallPrompt.value = PendingInstallPrompt(key, updated.attemptId)
         } else if (updated?.stage == TransferStage.FAILED) {
             _feedbackBanner.value = updated.statusMessage
         }
@@ -192,7 +196,7 @@ class CatalogViewModel(
                 current = environment.retrieval.advanceTransfer(key, stepFraction = 0.35f)
             }
             if (current?.stage == TransferStage.AWAITING_INSTALL_CONFIRM) {
-                _pendingInstallPromptKey.value = key
+                _pendingInstallPrompt.value = PendingInstallPrompt(key, current.attemptId)
             } else if (current?.stage == TransferStage.FAILED) {
                 _feedbackBanner.value = current.statusMessage
             }
@@ -202,6 +206,9 @@ class CatalogViewModel(
 
     fun cancelTransfer(key: TransferJobKey) {
         activeRunners.remove(key)?.cancel()
+        if (_pendingInstallPrompt.value?.key == key) {
+            _pendingInstallPrompt.value = null
+        }
         val cancelled = environment.retrieval.cancelTransfer(key)
         if (cancelled != null) {
             _feedbackBanner.value = cancelled.statusMessage
@@ -210,6 +217,9 @@ class CatalogViewModel(
 
     fun retryTransfer(key: TransferJobKey, autoAdvance: Boolean = true) {
         activeRunners.remove(key)?.cancel()
+        if (_pendingInstallPrompt.value?.key == key) {
+            _pendingInstallPrompt.value = null
+        }
         val retried = environment.retrieval.retryTransfer(key)
         if (retried != null && retried.stage != TransferStage.FAILED && autoAdvance) {
             launchTransferStepper(key)
@@ -219,16 +229,23 @@ class CatalogViewModel(
     }
 
     fun openInstallPrompt(key: TransferJobKey) {
-        _pendingInstallPromptKey.value = key
+        val job = environment.state.value.transferJobs[key] ?: return
+        if (job.stage == TransferStage.AWAITING_INSTALL_CONFIRM) {
+            _pendingInstallPrompt.value = PendingInstallPrompt(key, job.attemptId)
+        }
     }
 
     fun dismissInstallPrompt() {
-        _pendingInstallPromptKey.value = null
+        _pendingInstallPrompt.value = null
     }
 
-    fun resolveInstallPrompt(key: TransferJobKey, userCancelled: Boolean) {
-        _pendingInstallPromptKey.value = null
-        val outcome = environment.installer.confirmSystemInstall(key, userCancelled = userCancelled)
+    fun resolveInstallPrompt(prompt: PendingInstallPrompt, userCancelled: Boolean) {
+        _pendingInstallPrompt.value = null
+        val outcome = environment.installer.confirmSystemInstall(
+            key = prompt.key,
+            expectedAttemptId = prompt.attemptId,
+            userCancelled = userCancelled,
+        )
         _feedbackBanner.value = when (outcome) {
             is InstallOutcome.Installed -> outcome.message
             is InstallOutcome.Cancelled -> outcome.message

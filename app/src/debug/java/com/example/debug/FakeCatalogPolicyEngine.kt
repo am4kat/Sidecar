@@ -72,6 +72,7 @@ class FakeCatalogPolicyEngine :
     private var activeFault: FaultType = FaultType.NONE
     private var staleCacheSimulated: Boolean = false
     private var grantCounter: Int = 100
+    private var transferAttemptCounter: Long = 0L
     private var eventLog: MutableList<CatalogEventEntry> = mutableListOf()
 
     private val _state = MutableStateFlow(buildSnapshotLocked())
@@ -250,14 +251,19 @@ class FakeCatalogPolicyEngine :
             ?: return AuthDecision.Denied("Unknown device $deviceId.")
         val currentSession = devices[activeDeviceId]
 
-        if (isPreInstall && currentSession != null &&
-            currentSession.role == PersonaRole.RECIPIENT &&
-            currentSession.personaId != targetDevice.personaId
-        ) {
-            return AuthDecision.Denied(
-                reason = "Active recipient switched to ${currentSession.personaName}; pre-install authorization denied for ${targetDevice.label}.",
-                isRevoked = false,
-            )
+        if (isPreInstall) {
+            if (currentSession == null || currentSession.deviceId != targetDevice.deviceId) {
+                return AuthDecision.Denied(
+                    reason = "Active device switched to ${currentSession?.label ?: "none"}; pre-install confirmation requires active device ${targetDevice.label}.",
+                    isRevoked = false,
+                )
+            }
+            if (currentSession.role != PersonaRole.RECIPIENT) {
+                return AuthDecision.Denied(
+                    reason = "${currentSession.label} cannot confirm recipient installations; switch to an authorized recipient device.",
+                    isRevoked = false,
+                )
+            }
         }
 
         if (targetDevice.isOffline && !isPreInstall) {
@@ -482,9 +488,11 @@ class FakeCatalogPolicyEngine :
             return@synchronized existing
         }
 
+        val attemptId = ++transferAttemptCounter
         val app = apps.firstOrNull { it.packageId == packageId }
             ?: return@synchronized TransferJob(
                 key = key,
+                attemptId = attemptId,
                 appName = packageId,
                 collectionId = "",
                 targetVersionCode = 0,
@@ -502,6 +510,7 @@ class FakeCatalogPolicyEngine :
                 val failStage = if (auth.isOffline) FailureStage.OFFLINE else FailureStage.AUTHORIZATION
                 val failedJob = TransferJob(
                     key = key,
+                    attemptId = attemptId,
                     appName = app.name,
                     collectionId = app.collectionId,
                     targetVersionCode = app.versionCode,
@@ -521,6 +530,7 @@ class FakeCatalogPolicyEngine :
             AuthDecision.Allowed -> {
                 val job = TransferJob(
                     key = key,
+                    attemptId = attemptId,
                     appName = app.name,
                     collectionId = app.collectionId,
                     targetVersionCode = app.versionCode,
@@ -533,7 +543,7 @@ class FakeCatalogPolicyEngine :
                     totalBytes = app.sizeBytes,
                 )
                 transferJobs[key] = job
-                appendLogLocked("Transfer", "Started job (${key.deviceId}, ${app.packageId}) -> v${app.versionCode}.")
+                appendLogLocked("Transfer", "Started attempt #$attemptId for (${key.deviceId}, ${app.packageId}) -> v${app.versionCode}.")
                 publishLocked()
                 return@synchronized job
             }
@@ -643,20 +653,59 @@ class FakeCatalogPolicyEngine :
         startOrResumeTransfer(key.deviceId, key.packageId)
     }
 
-    override fun confirmSystemInstall(key: TransferJobKey, userCancelled: Boolean): InstallOutcome = synchronized(lock) {
+    override fun confirmSystemInstall(
+        key: TransferJobKey,
+        expectedAttemptId: Long,
+        userCancelled: Boolean,
+    ): InstallOutcome = synchronized(lock) {
         val current = transferJobs[key]
-            ?: return@synchronized InstallOutcome.Rejected(FailureStage.INSTALLER, "No staged package for $key.")
+            ?: return@synchronized InstallOutcome.Rejected(
+                FailureStage.INSTALLER,
+                "No pending transfer found for (${key.deviceId}, ${key.packageId}).",
+            )
 
-        // Mandatory pre-install authorization recheck (catches withdrawal while awaiting confirmation,
-        // stale cached permissions, and mid-transfer persona switches).
-        when (val preInstallAuth = authorizePreInstall(key.deviceId, key.packageId)) {
+        // 1. Bind confirmation strictly to a specific transfer attempt so stale/superseded callbacks
+        //    cannot hijack a replacement job or mutate unrelated state.
+        if (current.attemptId != expectedAttemptId) {
+            val reason = "Superseded transfer prompt (callback attempt #$expectedAttemptId != active attempt #${current.attemptId}). Existing job left intact."
+            appendLogLocked("Installer", "Rejected stale attempt #$expectedAttemptId for (${key.deviceId}, ${key.packageId}).")
+            publishLocked()
+            return@synchronized InstallOutcome.Rejected(FailureStage.INSTALLER, reason)
+        }
+
+        // 2. Reject any job not awaiting install confirmation (unfinished, failed, cancelled, or replay).
+        if (current.stage != TransferStage.AWAITING_INSTALL_CONFIRM) {
+            val failureStage = if (current.stage == TransferStage.FAILED &&
+                current.failureStage == FailureStage.AUTHORIZATION
+            ) {
+                FailureStage.AUTHORIZATION
+            } else {
+                FailureStage.INSTALLER
+            }
+            val reason = when (current.stage) {
+                TransferStage.FAILED -> "Transfer failed before confirmation: ${current.statusMessage}"
+                TransferStage.CANCELLED -> "Transfer was cancelled; stale confirmation rejected."
+                TransferStage.INSTALLED -> "Transfer already completed; replay confirmation rejected."
+                TransferStage.AUTHORIZING, TransferStage.DOWNLOADING, TransferStage.VERIFYING ->
+                    "Transfer is still in ${current.stage.name}; only AWAITING_INSTALL_CONFIRM may install."
+                TransferStage.AWAITING_INSTALL_CONFIRM -> ""
+            }
+            appendLogLocked("Installer", "Rejected confirm in stage ${current.stage.name} for (${key.deviceId}, ${key.packageId}).")
+            publishLocked()
+            return@synchronized InstallOutcome.Rejected(failureStage, reason)
+        }
+
+        // 3. Mandatory live pre-install authorization recheck bound strictly to the active recipient device.
+        when (val preInstallAuth = authorizeInternalLocked(key.deviceId, key.packageId, isPreInstall = true)) {
             is AuthDecision.Denied -> {
-                val failed = current.copy(
-                    stage = TransferStage.FAILED,
-                    failureStage = FailureStage.AUTHORIZATION,
-                    statusMessage = "Pre-install authorization denied: ${preInstallAuth.reason}",
-                )
-                transferJobs[key] = failed
+                if (preInstallAuth.isRevoked) {
+                    val failed = current.copy(
+                        stage = TransferStage.FAILED,
+                        failureStage = FailureStage.AUTHORIZATION,
+                        statusMessage = "Pre-install authorization denied: ${preInstallAuth.reason}",
+                    )
+                    transferJobs[key] = failed
+                }
                 appendLogLocked("PreInstall", "Blocked install for (${key.deviceId}, ${key.packageId}): ${preInstallAuth.reason}")
                 publishLocked()
                 return@synchronized InstallOutcome.Rejected(FailureStage.AUTHORIZATION, preInstallAuth.reason)
@@ -676,7 +725,7 @@ class FakeCatalogPolicyEngine :
             return@synchronized InstallOutcome.Cancelled(cancelled.statusMessage)
         }
 
-        // Re-check injected verification/installer faults in case toggled while awaiting confirmation.
+        // 4. Re-check injected verification/installer faults in case toggled while awaiting confirmation.
         if (activeFault != FaultType.NONE) {
             val stage = if (activeFault == FaultType.LOW_SPACE) FailureStage.INSTALLER else FailureStage.ARTIFACT_VERIFICATION
             val msg = "${activeFault.label}: staged install rejected; existing install and data intact."
@@ -692,9 +741,8 @@ class FakeCatalogPolicyEngine :
         }
 
         val app = apps.firstOrNull { it.packageId == key.packageId }
-        if (app != null) {
-            installedVersions[key] = app.versionCode
-        }
+            ?: return@synchronized InstallOutcome.Rejected(FailureStage.INSTALLER, "Package ${key.packageId} not found.")
+        installedVersions[key] = app.versionCode
         val installed = current.copy(
             stage = TransferStage.INSTALLED,
             failureStage = null,
@@ -794,6 +842,7 @@ class FakeCatalogPolicyEngine :
         activeFault = FaultType.NONE
         staleCacheSimulated = false
         grantCounter = 100
+        transferAttemptCounter = 0L
         eventLog = mutableListOf(
             CatalogEventEntry(
                 timestampMillis = SyntheticSeedFixtures.BASE_TIME_MILLIS,

@@ -206,13 +206,14 @@ class CatalogPolicyEngineTest {
         engine.advanceTransfer(phoneKey, 0.5f)
         assertEquals(TransferStage.AWAITING_INSTALL_CONFIRM, engine.state.value.transferJobs[phoneKey]?.stage)
 
+        // Live pre-install recheck must override stale cache and reject!
+        val awaitingJob = engine.state.value.transferJobs[phoneKey]!!
         engine.setStaleCacheSimulated(true)
         engine.withdrawCollection(SyntheticSeedFixtures.COLLECTION_GARDEN)
 
-        // Live pre-install recheck must override stale cache and reject!
         val authCheck = engine.authorizePreInstall(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)
         assertTrue(authCheck is AuthDecision.Denied && authCheck.isStaleCache)
-        val installOutcome = engine.confirmSystemInstall(phoneKey)
+        val installOutcome = engine.confirmSystemInstall(phoneKey, awaitingJob.attemptId)
         assertTrue(installOutcome is InstallOutcome.Rejected && installOutcome.stage == FailureStage.AUTHORIZATION)
 
         // 2. Switching recipient persona mid-transfer blocks pre-install confirmation
@@ -220,9 +221,9 @@ class CatalogPolicyEngineTest {
         val homePkg = SyntheticSeedFixtures.PKG_HOME_PANTRY
         val rowanHomeKey = TransferJobKey(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, homePkg)
         engine.startOrResumeTransfer(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, homePkg)
-        engine.advanceTransfer(rowanHomeKey, 1.0f)
+        val stagedHome = engine.advanceTransfer(rowanHomeKey, 1.0f)!!
         engine.selectDevice(SyntheticSeedFixtures.DEVICE_JULES_PHONE)
-        val switchedOutcome = engine.confirmSystemInstall(rowanHomeKey)
+        val switchedOutcome = engine.confirmSystemInstall(rowanHomeKey, stagedHome.attemptId)
         assertTrue(switchedOutcome is InstallOutcome.Rejected && switchedOutcome.stage == FailureStage.AUTHORIZATION)
     }
 
@@ -245,12 +246,12 @@ class CatalogPolicyEngineTest {
             engine.resetScenario()
             engine.setInjectedFault(fault)
             engine.startOrResumeTransfer(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, homePkg)
-            val stepped = engine.advanceTransfer(key, 1.0f)
+            val stepped = engine.advanceTransfer(key, 1.0f)!!
             if (fault == FaultType.USER_CANCELLED) {
-                val outcome = engine.confirmSystemInstall(key, userCancelled = false)
+                val outcome = engine.confirmSystemInstall(key, stepped.attemptId, userCancelled = false)
                 assertTrue(outcome is InstallOutcome.Cancelled)
             } else {
-                assertEquals(TransferStage.FAILED, stepped?.stage)
+                assertEquals(TransferStage.FAILED, stepped.stage)
             }
             val stillV10 = engine.findApp(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, homePkg)
             assertEquals(10, stillV10?.installedVersionCode)
@@ -297,15 +298,15 @@ class CatalogPolicyEngineTest {
 
         vm.startTransfer(SyntheticSeedFixtures.PKG_HOME_PANTRY, autoAdvance = false)
         repeat(3) { vm.stepTransferOnce(phoneKey) }
-        val awaiting = vm.uiState.first { it.pendingInstallPromptKey == phoneKey }
-        assertNotNull(awaiting.pendingInstallPromptKey)
+        val awaiting = vm.uiState.first { it.pendingInstallPrompt?.key == phoneKey }
+        assertNotNull(awaiting.pendingInstallPrompt)
 
         // Switching active device to Jules Phone must clear Rowan Phone's install prompt from UI state!
         engine.selectDevice(SyntheticSeedFixtures.DEVICE_JULES_PHONE)
         val afterSwitch = vm.uiState.first { it.policySnapshot.activeDevice?.deviceId == SyntheticSeedFixtures.DEVICE_JULES_PHONE }
         assertNull(
             "Install prompt for rowan_phone leaked after switching active device to jules_phone!",
-            afterSwitch.pendingInstallPromptKey,
+            afterSwitch.pendingInstallPrompt,
         )
 
         // Switching to Rowan Tablet must also not display Rowan Phone's prompt
@@ -313,8 +314,90 @@ class CatalogPolicyEngineTest {
         val onTablet = vm.uiState.first { it.policySnapshot.activeDevice?.deviceId == SyntheticSeedFixtures.DEVICE_ROWAN_TABLET }
         assertNull(
             "Install prompt for rowan_phone leaked after switching active device to rowan_tablet!",
-            onTablet.pendingInstallPromptKey,
+            onTablet.pendingInstallPrompt,
         )
         collectJob.cancel()
+    }
+
+    @Test
+    fun `engine blocks cross device same person publisher unfinished missing cancelled replay and superseded callbacks`() {
+        val pkg = SyntheticSeedFixtures.PKG_HOME_PANTRY
+        val phoneKey = TransferJobKey(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)
+        val tabletKey = TransferJobKey(SyntheticSeedFixtures.DEVICE_ROWAN_TABLET, pkg)
+
+        // 1. Missing transfer -> rejected, zero installs
+        val missing = engine.confirmSystemInstall(phoneKey, expectedAttemptId = 999L)
+        assertTrue(missing is InstallOutcome.Rejected)
+        assertEquals(10, engine.findApp(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)?.installedVersionCode)
+
+        // 2. Unfinished DOWNLOADING transfer -> rejected, job remains DOWNLOADING
+        val started = engine.startOrResumeTransfer(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)
+        assertEquals(TransferStage.DOWNLOADING, started.stage)
+        val unfinished = engine.confirmSystemInstall(phoneKey, started.attemptId)
+        assertTrue(unfinished is InstallOutcome.Rejected)
+        assertEquals(TransferStage.DOWNLOADING, engine.state.value.transferJobs[phoneKey]?.stage)
+        assertEquals(10, engine.findApp(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)?.installedVersionCode)
+
+        // 3. Advance phone to AWAITING_INSTALL_CONFIRM and also start an active tablet job to prove isolation
+        val stagedPhone = engine.advanceTransfer(phoneKey, 1.0f)!!
+        assertEquals(TransferStage.AWAITING_INSTALL_CONFIRM, stagedPhone.stage)
+        val tabletJob = engine.startOrResumeTransfer(SyntheticSeedFixtures.DEVICE_ROWAN_TABLET, pkg)
+        assertEquals(TransferStage.DOWNLOADING, tabletJob.stage)
+
+        // Switch from Rowan's phone -> Rowan's tablet (same person!) -> MUST REJECT
+        engine.selectDevice(SyntheticSeedFixtures.DEVICE_ROWAN_TABLET)
+        assertTrue(engine.confirmSystemInstall(phoneKey, stagedPhone.attemptId) is InstallOutcome.Rejected)
+        assertEquals(10, engine.findApp(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)?.installedVersionCode)
+
+        // Switch to Jules -> MUST REJECT
+        engine.selectDevice(SyntheticSeedFixtures.DEVICE_JULES_PHONE)
+        assertTrue(engine.confirmSystemInstall(phoneKey, stagedPhone.attemptId) is InstallOutcome.Rejected)
+
+        // Switch to Publisher -> MUST REJECT
+        engine.selectDevice(SyntheticSeedFixtures.DEVICE_PUBLISHER_CONSOLE)
+        assertTrue(engine.confirmSystemInstall(phoneKey, stagedPhone.attemptId) is InstallOutcome.Rejected)
+
+        // 4. Switch back to Rowan's phone, cancel -> stale confirm on cancelled attempt rejected, tablet job intact
+        engine.selectDevice(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE)
+        engine.cancelTransfer(phoneKey)
+        assertTrue(engine.confirmSystemInstall(phoneKey, stagedPhone.attemptId) is InstallOutcome.Rejected)
+        assertEquals(TransferStage.DOWNLOADING, engine.state.value.transferJobs[tabletKey]?.stage)
+        assertEquals(10, engine.findApp(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)?.installedVersionCode)
+
+        // 5. Replacement transfer (retry) gets a new attemptId; old attemptId cannot confirm replacement job!
+        engine.retryTransfer(phoneKey)!!
+        val stagedReplacement = engine.advanceTransfer(phoneKey, 1.0f)!!
+        assertTrue(stagedReplacement.attemptId != stagedPhone.attemptId)
+        val staleAttemptConfirm = engine.confirmSystemInstall(phoneKey, stagedPhone.attemptId)
+        assertTrue(staleAttemptConfirm is InstallOutcome.Rejected)
+        assertEquals(TransferStage.AWAITING_INSTALL_CONFIRM, engine.state.value.transferJobs[phoneKey]?.stage)
+        assertEquals(10, engine.findApp(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)?.installedVersionCode)
+
+        // 6. Competing concurrent confirmations: exactly ONE succeeds, replay rejects
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val ready = java.util.concurrent.CountDownLatch(2)
+        val go = java.util.concurrent.CountDownLatch(1)
+        val f1 = pool.submit(java.util.concurrent.Callable {
+            ready.countDown()
+            go.await()
+            engine.confirmSystemInstall(phoneKey, stagedReplacement.attemptId)
+        })
+        val f2 = pool.submit(java.util.concurrent.Callable {
+            ready.countDown()
+            go.await()
+            engine.confirmSystemInstall(phoneKey, stagedReplacement.attemptId)
+        })
+        ready.await()
+        go.countDown()
+        val outcomes = listOf(f1.get(), f2.get())
+        pool.shutdown()
+
+        assertEquals(1, outcomes.count { it is InstallOutcome.Installed })
+        assertEquals(1, outcomes.count { it is InstallOutcome.Rejected })
+        assertEquals(12, engine.findApp(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)?.installedVersionCode)
+
+        // Subsequent explicit replay rejects cleanly and leaves tablet job intact
+        assertTrue(engine.confirmSystemInstall(phoneKey, stagedReplacement.attemptId) is InstallOutcome.Rejected)
+        assertEquals(TransferStage.DOWNLOADING, engine.state.value.transferJobs[tabletKey]?.stage)
     }
 }

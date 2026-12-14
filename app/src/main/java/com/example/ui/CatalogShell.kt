@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.di.EnvironmentFactory
@@ -80,15 +81,24 @@ fun CatalogAppRoot(
         }
     }
 
-    val pendingPromptKey = uiState.pendingInstallPromptKey
-    val pendingJob = pendingPromptKey?.let { snapshot.transferJobs[it] }
-    if (pendingPromptKey != null && pendingJob != null && pendingPromptKey.deviceId == snapshot.activeDevice?.deviceId) {
+    val pendingPrompt = uiState.pendingInstallPrompt
+    val pendingJob = pendingPrompt?.let { snapshot.transferJobs[it.key] }
+    if (pendingPrompt != null &&
+        pendingJob != null &&
+        pendingJob.attemptId == pendingPrompt.attemptId &&
+        pendingPrompt.key.deviceId == snapshot.activeDevice?.deviceId
+    ) {
         SimulatedInstallPromptDialog(
             appName = pendingJob.appName,
             versionName = pendingJob.targetVersionName,
-            deviceId = pendingPromptKey.deviceId,
-            onConfirmInstall = { viewModel.resolveInstallPrompt(pendingPromptKey, userCancelled = false) },
-            onCancelInstall = { viewModel.resolveInstallPrompt(pendingPromptKey, userCancelled = true) },
+            deviceLabel = snapshot.activeDevice.label,
+            deviceId = pendingPrompt.key.deviceId,
+            publisher = uiState.discovery.updatesAvailable
+                .plus(uiState.discovery.otherApps)
+                .firstOrNull { it.packageId == pendingPrompt.key.packageId }
+                ?.publisher ?: "Authorized Collection Publisher",
+            onConfirmInstall = { viewModel.resolveInstallPrompt(pendingPrompt, userCancelled = false) },
+            onCancelInstall = { viewModel.resolveInstallPrompt(pendingPrompt, userCancelled = true) },
             onDismiss = viewModel::dismissInstallPrompt,
         )
     }
@@ -136,7 +146,9 @@ fun CatalogAppRoot(
                             actions = {
                                 IconButton(
                                     onClick = viewModel::toggleSoftGlassNav,
-                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("toggle_glass_nav_button"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.BlurOn,
@@ -174,6 +186,7 @@ fun CatalogAppRoot(
                         Surface(
                             color = navContainerColor,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            modifier = Modifier.testTag("bottom_nav_surface"),
                         ) {
                             NavigationBar(
                                 containerColor = Color.Transparent,
@@ -202,6 +215,7 @@ fun CatalogAppRoot(
                         Surface(
                             color = navContainerColor,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            modifier = Modifier.testTag("rail_nav_surface"),
                         ) {
                             NavigationRail(
                                 containerColor = Color.Transparent,
@@ -236,6 +250,7 @@ fun CatalogAppRoot(
                                         onCancelTransfer = viewModel::cancelTransfer,
                                         onRetryTransfer = { viewModel.retryTransfer(it) },
                                         onOpenInstallPrompt = viewModel::openInstallPrompt,
+                                        onOpenEnroll = { viewModel.selectTab(CatalogTab.ENROLL) },
                                         modifier = Modifier.width(380.dp),
                                     )
                                     VerticalDivider()
@@ -255,6 +270,7 @@ fun CatalogAppRoot(
                                         onCancelTransfer = viewModel::cancelTransfer,
                                         onRetryTransfer = { viewModel.retryTransfer(it) },
                                         onOpenInstallPrompt = viewModel::openInstallPrompt,
+                                        onOpenEnroll = { viewModel.selectTab(CatalogTab.ENROLL) },
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
@@ -274,6 +290,7 @@ fun CatalogAppRoot(
                                         onCancelTransfer = viewModel::cancelTransfer,
                                         onRetryTransfer = { viewModel.retryTransfer(it) },
                                         onOpenInstallPrompt = viewModel::openInstallPrompt,
+                                        onOpenEnroll = { viewModel.selectTab(CatalogTab.ENROLL) },
                                     )
                                 } else {
                                     CatalogBrowsePane(
@@ -285,6 +302,7 @@ fun CatalogAppRoot(
                                         onCancelTransfer = viewModel::cancelTransfer,
                                         onRetryTransfer = { viewModel.retryTransfer(it) },
                                         onOpenInstallPrompt = viewModel::openInstallPrompt,
+                                        onOpenEnroll = { viewModel.selectTab(CatalogTab.ENROLL) },
                                     )
                                 }
                             }
@@ -307,6 +325,11 @@ fun CatalogAppRoot(
                                 onCancelTransfer = viewModel::cancelTransfer,
                                 onRetryTransfer = { viewModel.retryTransfer(it) },
                                 onOpenInstallPrompt = viewModel::openInstallPrompt,
+                                onOpenEnroll = { viewModel.selectTab(CatalogTab.ENROLL) },
+                                onInspectApp = { pkgId ->
+                                    viewModel.selectApp(pkgId)
+                                    viewModel.selectTab(CatalogTab.CATALOG)
+                                },
                             )
                         }
                     }
@@ -329,7 +352,9 @@ private fun TabIcon(tab: CatalogTab) {
 private fun SimulatedInstallPromptDialog(
     appName: String,
     versionName: String,
+    deviceLabel: String,
     deviceId: String,
+    publisher: String,
     onConfirmInstall: () -> Unit,
     onCancelInstall: () -> Unit,
     onDismiss: () -> Unit,
@@ -340,11 +365,36 @@ private fun SimulatedInstallPromptDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Do you want to install this update to $appName ($versionName)?")
-                Text(
-                    text = "Target device: $deviceId",
-                    style = MonoCodeStyle,
-                    color = MaterialTheme.colorScheme.secondary,
-                )
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp)
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("install_prompt_device_publisher_summary"),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "Target device: $deviceLabel",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Device ID: $deviceId",
+                            style = MonoCodeStyle,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                        Text(
+                            text = "Publisher: $publisher",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 HorizontalDivider()
                 Text(
                     text = "Simulated boundary: Confirming runs a fresh pre-install authorization recheck before applying the update. No system package manager privilege is requested.",

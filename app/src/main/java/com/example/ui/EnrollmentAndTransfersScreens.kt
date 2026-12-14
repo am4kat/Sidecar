@@ -38,6 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.example.domain.EnrollmentGrant
@@ -453,6 +455,8 @@ fun TransfersScreen(
     onCancelTransfer: (TransferJobKey) -> Unit,
     onRetryTransfer: (TransferJobKey) -> Unit,
     onOpenInstallPrompt: (TransferJobKey) -> Unit,
+    onOpenEnroll: () -> Unit = {},
+    onInspectApp: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val jobs = uiState.policySnapshot.transferJobs.values.toList().reversed()
@@ -475,7 +479,11 @@ fun TransfersScreen(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text("Device-scoped transfer queue", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Device-scoped transfer queue",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
+                    )
                     Text(
                         text = "Jobs are keyed by (deviceId, packageId) so Phone and Tablet update independently. Authorization, artifact verification, and simulated system installer outcomes are reported separately.",
                         style = MaterialTheme.typography.bodySmall,
@@ -521,6 +529,8 @@ fun TransfersScreen(
                             onCancel = { onCancelTransfer(job.key) },
                             onRetry = { onRetryTransfer(job.key) },
                             onConfirmInstall = { onOpenInstallPrompt(job.key) },
+                            onOpenEnroll = onOpenEnroll,
+                            onInspectApp = { onInspectApp(job.key.packageId) },
                         )
                     }
                 }

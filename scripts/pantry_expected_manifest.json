@@ -1,0 +1,27 @@
+{
+  "packageId": "com.aistudio.pantrycards.m4v9qw",
+  "expectedCertSha256": "aa83b3c86b1b4ad9161ee0cc70002f472f30e41ce142eca7331a7d07b187b8d4",
+  "variants": [
+    {
+      "name": "v10",
+      "versionCode": 10,
+      "versionName": "1.0.10",
+      "apkPath": "pantry-cards/build/outputs/apk/v10/debug/pantry-cards-v10-debug.apk",
+      "sha256": "7aa027f14d26c86cfd64e4c4d419c684620dff86dace1cd7f6d6b93c63e9114d"
+    },
+    {
+      "name": "v11",
+      "versionCode": 11,
+      "versionName": "1.1.11",
+      "apkPath": "pantry-cards/build/outputs/apk/v11/debug/pantry-cards-v11-debug.apk",
+      "sha256": "20de4edf1f8938d91aa3fa72d6513788f9584af82a5da3ae60513ff89b23efbe"
+    },
+    {
+      "name": "v12",
+      "versionCode": 12,
+      "versionName": "1.2.12-rescue",
+      "apkPath": "pantry-cards/build/outputs/apk/v12/debug/pantry-cards-v12-debug.apk",
+      "sha256": "264962fcae680a41d56fe993e64acc5cf62abe4582d17d3c5ec338b6819e00fb"
+    }
+  ]
+}

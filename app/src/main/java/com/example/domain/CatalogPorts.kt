@@ -77,7 +77,11 @@ interface ArtifactRetrievalService {
  * `QUERY_ALL_PACKAGES`, and accessibility services.
  */
 interface PackageInstallPort {
-    fun confirmSystemInstall(key: TransferJobKey, userCancelled: Boolean = false): InstallOutcome
+    fun confirmSystemInstall(
+        key: TransferJobKey,
+        expectedAttemptId: Long,
+        userCancelled: Boolean = false,
+    ): InstallOutcome
 }
 
 /**

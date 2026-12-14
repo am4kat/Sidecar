@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -27,7 +29,6 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.SortByAlpha
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -51,7 +52,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.aistudio.pantrycards.fixture.data.AtomicPantryStore
 import com.aistudio.pantrycards.fixture.data.PantryCard
 import com.aistudio.pantrycards.fixture.data.PantryPreferences
@@ -478,80 +483,110 @@ private fun CardEditorDialog(
     var category by remember(initial) { mutableStateOf(initial?.category ?: "Dry Goods") }
     var aisleNote by remember(initial) { mutableStateOf(initial?.aisleNote ?: "") }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "Add pantry card" else "Edit pantry card") },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .widthIn(max = 440.dp)
+                .heightIn(max = 560.dp)
+                .imePadding()
+                .testTag("pantry_editor_dialog"),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+        ) {
             Column(
                 modifier = Modifier
-                    .widthIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Item title") },
-                    singleLine = true,
+                Text(
+                    text = if (initial == null) "Add pantry card" else "Edit pantry card",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("editor_title_input"),
-                )
-                OutlinedTextField(
-                    value = quantity,
-                    onValueChange = { quantity = it },
-                    label = { Text("Quantity") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("editor_quantity_input"),
-                )
-                OutlinedTextField(
-                    value = category,
-                    onValueChange = { category = it },
-                    label = { Text("Category") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("editor_category_input"),
-                )
-                if (showAisleNoteField) {
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .testTag("pantry_editor_scroll_container"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     OutlinedTextField(
-                        value = aisleNote,
-                        onValueChange = { aisleNote = it },
-                        label = { Text("Aisle note (v11)") },
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Item title") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("editor_aisle_note_input"),
+                            .testTag("editor_title_input"),
                     )
-                } else if (!initial?.aisleNote.isNullOrBlank()) {
-                    Text(
-                        text = "Preserved v11 aisle note: ${initial.aisleNote}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
+                    OutlinedTextField(
+                        value = quantity,
+                        onValueChange = { quantity = it },
+                        label = { Text("Quantity") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("editor_quantity_input"),
                     )
+                    OutlinedTextField(
+                        value = category,
+                        onValueChange = { category = it },
+                        label = { Text("Category") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("editor_category_input"),
+                    )
+                    if (showAisleNoteField) {
+                        OutlinedTextField(
+                            value = aisleNote,
+                            onValueChange = { aisleNote = it },
+                            label = { Text("Aisle note (v11)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("editor_aisle_note_input"),
+                        )
+                    } else if (!initial?.aisleNote.isNullOrBlank()) {
+                        Text(
+                            text = "Preserved v11 aisle note: ${initial.aisleNote}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("editor_preserved_aisle_note"),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("editor_cancel_button"),
+                    ) {
+                        Text("Cancel")
+                    }
+                    Button(
+                        onClick = { onSave(title, quantity, category, aisleNote) },
+                        enabled = title.isNotBlank() && quantity.isNotBlank(),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("editor_save_button"),
+                    ) {
+                        Text("Save")
+                    }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSave(title, quantity, category, aisleNote) },
-                enabled = title.isNotBlank() && quantity.isNotBlank(),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("editor_save_button"),
-            ) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = onDismiss,
-                modifier = Modifier.minimumInteractiveComponentSize(),
-            ) {
-                Text("Cancel")
-            }
-        },
-    )
+        }
+    }
 }

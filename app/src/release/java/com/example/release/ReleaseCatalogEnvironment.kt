@@ -139,6 +139,10 @@ class ReleaseCatalogEnvironment :
     override fun advanceTransfer(key: TransferJobKey, stepFraction: Float): TransferJob? = null
     override fun cancelTransfer(key: TransferJobKey): TransferJob? = null
     override fun retryTransfer(key: TransferJobKey): TransferJob? = null
-    override fun confirmSystemInstall(key: TransferJobKey, userCancelled: Boolean): InstallOutcome =
+    override fun confirmSystemInstall(
+        key: TransferJobKey,
+        expectedAttemptId: Long,
+        userCancelled: Boolean,
+    ): InstallOutcome =
         InstallOutcome.Cancelled("No catalog server configured.")
 }

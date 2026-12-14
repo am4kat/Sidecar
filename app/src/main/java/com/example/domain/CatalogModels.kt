@@ -126,8 +126,14 @@ enum class TransferStage {
     FAILED,
 }
 
+data class PendingInstallPrompt(
+    val key: TransferJobKey,
+    val attemptId: Long,
+)
+
 data class TransferJob(
     val key: TransferJobKey,
+    val attemptId: Long = 1L,
     val appName: String,
     val collectionId: String,
     val targetVersionCode: Int,

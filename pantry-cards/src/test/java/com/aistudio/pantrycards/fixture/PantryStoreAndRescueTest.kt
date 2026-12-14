@@ -1,11 +1,13 @@
 package com.aistudio.pantrycards.fixture
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import com.aistudio.pantrycards.fixture.data.AtomicPantryStore
 import com.aistudio.pantrycards.fixture.data.PantryCard
@@ -117,17 +119,21 @@ class PantryStoreAndRescueTest {
         val dir = Files.createTempDirectory("pantry_upgrade_seq").toFile()
         val store = AtomicPantryStore(dir)
 
-        // Step 1: Launch v10, edit card-1, add card-4, delete card-2, flip sort order
+        // Step 1: Launch v10, create two distinct cards, edit card-1, delete one created card + card-2, flip sort order
         val v10 = PantryController(store, variantCode = 10)
         v10.upsertCard("card-1", "Rolled Oats", "5 jars", "Dry Goods", null, 100L)
         v10.upsertCard(null, "Buckwheat Honey", "1 jar", "Pantry", null, 101L)
+        v10.upsertCard(null, "Temporary Ginger", "2 roots", "Produce", null, 102L)
+        val createdTempId = (v10.loadResult as StoreLoadResult.Ready).data.cards
+            .first { it.title == "Temporary Ginger" }.id
+        v10.deleteCard(createdTempId)
         v10.deleteCard("card-2") // San Marzano Tomatoes deleted
         v10.toggleSortOrder() // sortAscending = false
         val afterV10 = (v10.loadResult as StoreLoadResult.Ready).data
         assertEquals(3, afterV10.cards.size)
         assertFalse(afterV10.preferences.sortAscending)
 
-        // Step 2: Upgrade to v11 (regression), set aisleNote on Buckwheat Honey
+        // Step 2: Upgrade to v11 (regression), edit survivor and add aisleNote on Buckwheat Honey
         val v11 = PantryController(store, variantCode = 11)
         val honeyV11 = (v11.loadResult as StoreLoadResult.Ready).data.cards.first { it.title == "Buckwheat Honey" }
         v11.upsertCard(
@@ -144,12 +150,13 @@ class PantryStoreAndRescueTest {
         val loadedV12 = (v12.loadResult as StoreLoadResult.Ready).data
         assertEquals(3, loadedV12.cards.size)
         assertNull(loadedV12.cards.firstOrNull { it.id == "card-2" })
+        assertNull(loadedV12.cards.firstOrNull { it.id == createdTempId })
         assertFalse(loadedV12.preferences.sortAscending)
         // v12 restores deterministic sortAscending=false (Z -> A)
         val visibleInV12 = v12.visibleCards(loadedV12)
         assertEquals(listOf("Rolled Oats", "Olive Oil (Cold Press)", "Buckwheat Honey"), visibleInV12.map { it.title })
 
-        // Edit and re-save Buckwheat Honey in v12 -> v11 aisleNote MUST survive!
+        // Edit and re-save Buckwheat Honey in v12, then simulate cold restart via fresh PantryController -> edits + aisleNote survive!
         v12.upsertCard(
             existingId = honeyV11.id,
             title = "Buckwheat Honey",
@@ -158,11 +165,13 @@ class PantryStoreAndRescueTest {
             aisleNoteInput = null,
             nowMillis = 300L,
         )
-        val finalReload = (store.loadOrInitialize() as StoreLoadResult.Ready).data
+        val restartedV12 = PantryController(AtomicPantryStore(dir), variantCode = 12)
+        val finalReload = (restartedV12.loadResult as StoreLoadResult.Ready).data
         val finalHoney = finalReload.cards.first { it.id == honeyV11.id }
         assertEquals("2 jars", finalHoney.quantity)
         assertEquals("Aisle 4 top shelf", finalHoney.aisleNote)
         assertNull(finalReload.cards.firstOrNull { it.id == "card-2" })
+        assertNull(finalReload.cards.firstOrNull { it.id == createdTempId })
 
         // Verify v12 Compose UI renders rescue banner and preserved aisleNote
         composeRule.setContent {
@@ -185,23 +194,62 @@ class PantryStoreAndRescueTest {
     fun `card editor dialog remains scrollable and reachable at 200 percent font scale`() {
         val dir = Files.createTempDirectory("pantry_dialog_scale").toFile()
         val store = AtomicPantryStore(dir)
+        val variantCode = BuildConfig.VARIANT_CODE
+        val variantLabel = BuildConfig.VARIANT_LABEL
+
         composeRule.setContent {
             PantryCardsTheme {
                 PantryCardsScreen(
                     store = store,
-                    variantCode = 11,
-                    variantLabel = "v11 Regression",
+                    variantCode = variantCode,
+                    variantLabel = variantLabel,
                 )
             }
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("pantry_add_fab").performClick()
         composeRule.waitForIdle()
+
+        // Exercise every field at 360x640dp and 200% font scale without idle timeout
         composeRule.onNodeWithTag("editor_title_input").performScrollTo().performTextInput("Sea Salt")
         composeRule.onNodeWithTag("editor_quantity_input").performScrollTo().performTextInput("1 tin")
-        composeRule.onNodeWithTag("editor_aisle_note_input").performScrollTo().performTextInput("Shelf B")
+        composeRule.onNodeWithTag("editor_category_input").performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag("editor_category_input").performScrollTo().performTextInput("Spices")
+        if (variantCode == 11) {
+            composeRule.onNodeWithTag("editor_aisle_note_input").performScrollTo().performTextInput("Shelf B")
+        }
         composeRule.onNodeWithTag("editor_save_button").performClick()
         composeRule.waitForIdle()
+
+        val savedCard = (store.loadOrInitialize() as StoreLoadResult.Ready).data.cards
+            .first { it.title == "Sea Salt" }
         composeRule.onNodeWithText("Sea Salt").assertIsDisplayed()
+        composeRule.onNodeWithText("1 tin · Spices").assertIsDisplayed()
+
+        // Reopen the newly saved card and verify every saved value matches
+        composeRule.onNodeWithTag("pantry_edit_${savedCard.id}").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("editor_title_input").assertTextContains("Sea Salt")
+        composeRule.onNodeWithTag("editor_quantity_input").assertTextContains("1 tin")
+        composeRule.onNodeWithTag("editor_category_input").assertTextContains("Spices")
+        if (variantCode == 11) {
+            composeRule.onNodeWithTag("editor_aisle_note_input").assertTextContains("Shelf B")
+        }
+
+        // Edit and tap Cancel -> must preserve prior saved values cleanly
+        composeRule.onNodeWithTag("editor_title_input").performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag("editor_title_input").performScrollTo().performTextInput("Unsaved Change")
+        composeRule.onNodeWithTag("editor_cancel_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Sea Salt").assertIsDisplayed()
+        val afterCancel = (store.loadOrInitialize() as StoreLoadResult.Ready).data.cards
+            .first { it.id == savedCard.id }
+        assertEquals("Sea Salt", afterCancel.title)
+        assertEquals("1 tin", afterCancel.quantity)
+        assertEquals("Spices", afterCancel.category)
+        if (variantCode == 11) {
+            assertEquals("Shelf B", afterCancel.aisleNote)
+        }
     }
 }

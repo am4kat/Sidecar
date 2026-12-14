@@ -21,20 +21,22 @@ An offline-runnable, pure stock-Android Kotlin + Jetpack Compose prototype for a
 
 ---
 
-## 2. Built Artifacts & Checksums
+## 2. Built Artifacts & Checksums (Round 3 Candidate)
+
+> Historical Round 1 and Round 2 baselines are retained separately in **Section 8** and **Section 9** for provenance auditability. All digests below were measured after the Round 3 edits using `sha256sum`, `apksigner verify --print-certs`, and `aapt2 dump badging`.
 
 | Artifact | Module / Variant | `applicationId` | `versionCode` / `versionName` | Size (bytes) | APK SHA-256 |
 | --- | --- | --- | --- | --- | --- |
-| `app/build/outputs/apk/debug/app-debug.apk` | `:app` (`debug`, Demo Drawer included) | `com.aistudio.hearthcatalog.k7m2px` | `1` / `1.0.0` | `57,116,818` | `64c42a3767cd151e369db5fbf56b32966c461ffed86d5f53786ebd5154f34adc` |
-| `pantry-cards/build/outputs/apk/v10/debug/pantry-cards-v10-debug.apk` | `:pantry-cards` (`v10Debug` Baseline) | `com.aistudio.pantrycards.m4v9qw` | `10` / `1.0.10` | `56,174,274` | `43b07f05fcbf3fd84b08c29d01b1f144dc5e22a68486821617b74e110d060925` |
-| `pantry-cards/build/outputs/apk/v11/debug/pantry-cards-v11-debug.apk` | `:pantry-cards` (`v11Debug` Regression) | `com.aistudio.pantrycards.m4v9qw` | `11` / `1.1.11` | `56,174,274` | `e8842c17f0ae289444c6f6daa995a746bc175095a603ce58cd08e08cfa0dd255` |
-| `pantry-cards/build/outputs/apk/v12/debug/pantry-cards-v12-debug.apk` | `:pantry-cards` (`v12Debug` Rescue) | `com.aistudio.pantrycards.m4v9qw` | `12` / `1.2.12-rescue` | `56,174,286` | `ec787918837eed76ad408e66b66616f3e44fb5c0fff17632f55728f739e27f67` |
+| `app/build/outputs/apk/debug/app-debug.apk` | `:app` (`debug`, Demo Drawer included) | `com.aistudio.hearthcatalog.k7m2px` | `1` / `1.0.0` | `57,133,594` | `10b57fc41ba1d7a3ed76e3ef5cf4cf1fe943fd372f23cc1d4f413794d40199ce` |
+| `pantry-cards/build/outputs/apk/v10/debug/pantry-cards-v10-debug.apk` | `:pantry-cards` (`v10Debug` Baseline) | `com.aistudio.pantrycards.m4v9qw` | `10` / `1.0.10` | `56,294,825` | `7aa027f14d26c86cfd64e4c4d419c684620dff86dace1cd7f6d6b93c63e9114d` |
+| `pantry-cards/build/outputs/apk/v11/debug/pantry-cards-v11-debug.apk` | `:pantry-cards` (`v11Debug` Regression) | `com.aistudio.pantrycards.m4v9qw` | `11` / `1.1.11` | `56,294,829` | `20de4edf1f8938d91aa3fa72d6513788f9584af82a5da3ae60513ff89b23efbe` |
+| `pantry-cards/build/outputs/apk/v12/debug/pantry-cards-v12-debug.apk` | `:pantry-cards` (`v12Debug` Rescue) | `com.aistudio.pantrycards.m4v9qw` | `12` / `1.2.12-rescue` | `56,294,845` | `264962fcae680a41d56fe993e64acc5cf62abe4582d17d3c5ec338b6819e00fb` |
 
-- **Shared disposable signing certificate (`debug.keystore`)** verified via `apksigner verify --print-certs` across `app-debug.apk`, `pantry-cards-v10-debug.apk`, `pantry-cards-v11-debug.apk`, and `pantry-cards-v12-debug.apk`:
+- **Shared disposable signing certificate (`debug.keystore`)** verified via `apksigner verify --print-certs` across all four Round 3 APKs:
   - `Signer #1 certificate SHA-256 digest: aa83b3c86b1b4ad9161ee0cc70002f472f30e41ce142eca7331a7d07b187b8d4`
 - **Release APK packaging note (`:app:assembleRelease`)**:
-  - `:app:compileReleaseKotlin`, `:app:dexBuilderRelease`, `:app:mergeDexRelease`, and `:app:lintVitalRelease` all ran and succeeded.
-  - `:app:packageRelease` requires an upload keystore at `KEYSTORE_PATH` (default `${rootDir}/my-upload-key.jks`) with `STORE_PASSWORD` and `KEY_PASSWORD` supplied by the CI/publishing environment; therefore the signed `app-release.apk` is not packaged inside this workspace.
+  - `:app:compileReleaseKotlin`, `:app:processReleaseManifest`, `:app:dexBuilderRelease`, and `:app:mergeDexRelease` all ran and succeeded (unsigned release DEX verified).
+  - `:app:packageRelease` requires an upload keystore at `KEYSTORE_PATH` (default `${rootDir}/my-upload-key.jks`) with `STORE_PASSWORD` and `KEY_PASSWORD` supplied by the CI/publishing environment; therefore the signed `app-release.apk` remains unpackaged/blocked in this container.
 
 ---
 
@@ -104,35 +106,48 @@ All endpoints authenticate callers via short-lived device-bound tokens (mTLS or 
 
 ---
 
-## 5. Automated Test & Lint Matrix
+## 5. Automated Test & Lint Matrix (Round 3 Verified — Prewarmed `--offline` Gradle Cache)
 
-| Check / Task | Scope | Outcome | Details |
-| --- | --- | --- | --- |
-| `./gradlew :app:testDebugUnitTest` | `:app` policy engine + Robolectric Compose UI | **PASS (11/11)** | `ExampleUnitTest` (1), `ExampleRobolectricTest` (1), `CatalogPolicyEngineTest` (7 — boundary `59,999`/`60,000`/`60,001 ms`, dual Pantry Cards, `(deviceId, packageId)` job isolation, mid-transfer & pre-install rechecks, stale cache & persona switch, all fault injections, offline checks), `CatalogUiRobolectricTest` (2 — compact phone drawer/reset/3-gate UI + expanded tablet `200%` fontScale split-pane/help/rail navigation) |
-| `./gradlew :pantry-cards:testV10DebugUnitTest` | `:pantry-cards` v10 store & rescue tests | **PASS (4/4)** | `AtomicPantryStore` + `v10 -> v11 -> v12` schema/aisleNote/deletion/corrupt-file tests |
-| `./gradlew :pantry-cards:testV11DebugUnitTest` | `:pantry-cards` v11 store & rescue tests | **PASS (4/4)** | Same suite executed under `v11` build variant |
-| `./gradlew :pantry-cards:testV12DebugUnitTest` | `:pantry-cards` v12 store & rescue tests | **PASS (4/4)** | Same suite executed under `v12` build variant |
-| `./gradlew :app:lintDebug :pantry-cards:lintV12Debug` | Android Lint (both modules) | **PASS** | Zero lint errors (`lint-results-debug.html`, `lint-results-v12Debug.html`) |
-| `./gradlew :app:mergeDexRelease` | Release compilation + DEX packaging | **PASS** | `FakeCatalogPolicyEngine` / `DebugRehearsalDrawer` / `SyntheticSeedFixtures` verified absent from release DEX |
-| Live emulator `adb install -r` rehearsal | `:pantry-cards` on-device upgrade | **UNVERIFIED (Manual)** | No ADB or Android emulator exists in the cloud build container; run `scripts/rehearse_pantry_upgrade.sh` on a local emulator/device |
+> Note: All container Gradle runs used `--offline` against the prewarmed local Gradle dependency cache. A clean online dependency bootstrap was not executed in the container.
+
+| Check / Task | Environment | Outcome | Counts & Exit | Scope / Evidence |
+| --- | --- | --- | --- | --- |
+| `./gradlew --offline :app:testDebugUnitTest` | JVM + Robolectric | **PASSED** | `16` run / `16` passed / `0` failed / `0` skipped (`exit 0`, `16.885s`) | `ExampleUnitTest` (1), `ExampleRobolectricTest` (1), `CatalogPolicyEngineTest` (10 — attempt-bound confirm lock, cross-device/same-person/publisher/unfinished/missing/cancelled/replay/superseded/concurrent confirms, 59,999/60,000/60,001 ms boundary, mid-transfer & pre-install recheck), `CatalogRefinementRegressionTest` (2 — dual Pantry distinction, install prompt device/publisher summary, recovery CTAs, Back, IME search, recreate, landscape `w844dp-h390dp`), `CatalogUiRobolectricTest` (2 — compact drawer/reset/3-gate + tablet `200%` fontScale) |
+| `./gradlew --offline :pantry-cards:testV10DebugUnitTest` | JVM + Robolectric | **PASSED** | `5` run / `5` passed / `0` failed / `0` skipped (`exit 0`, `45.987s`) | `AtomicPantryStore`, empty non-reseed, corrupt/tmp recovery, `v10->v11->v12` rescue, `v10` `200%` fontScale editor fields/Save/Reopen/Cancel |
+| `./gradlew --offline :pantry-cards:testV11DebugUnitTest` | JVM + Robolectric | **PASSED** | `5` run / `5` passed / `0` failed / `0` skipped (`exit 0`, `46.589s`) | Same suite under `v11` build variant including `aisleNote` field at `200%` fontScale |
+| `./gradlew --offline :pantry-cards:testV12DebugUnitTest` | JVM + Robolectric | **PASSED** | `5` run / `5` passed / `0` failed / `0` skipped (`exit 0`, `46.192s`) | Same suite under `v12` build variant confirming rescue layout & preserved `aisleNote` |
+| `./gradlew --offline :app:lintDebug :pantry-cards:lintV12Debug` | Static Lint | **PASSED** | `0` Errors (`23` warnings `:app`, `8` warnings `:pantry-cards`; `exit 0`) | `lint-results-debug.xml`, `lint-results-v12Debug.xml` |
+| `./gradlew --offline :app:assembleDebug :pantry-cards:assembleV10Debug :pantry-cards:assembleV11Debug :pantry-cards:assembleV12Debug :app:compileReleaseKotlin :app:processReleaseManifest :app:mergeDexRelease` | Build / DEX / Manifest | **PASSED** | Zero compiler warnings; unsigned release DEX & merged manifests verified (`exit 0`) | All 4 debug APKs verified via `sha256sum`, `apksigner`, `aapt2`; release DEX confirms zero fake policy/fixtures/debug UI/Pantry classes |
+| `bash scripts/test_rehearse_preflight.sh` | Shell + Fake `adb` Adapter | **PASSED** | `7/7` preflight scenarios (`exit 0`) | Verifies deterministic aborts for `wrong_digest` (`21`), `wrong_version` (`25`), `missing_verifier` (`10`), `unauthorized_target` (`31`), `occupied_target` (`32`), `missing_serial` (`11`), plus `clean_dry_run` (`0`) |
+| `:app:packageRelease` | Release Signing | **BLOCKED** | Not run (missing `KEYSTORE_PATH`) | Upload keystore & passwords intentionally absent from prototype workspace |
+| Live emulator / device `adb` rehearsal | Emulator / Physical Device | **UNTESTED** | Not available in container | Run `scripts/rehearse_pantry_upgrade.sh --serial <id>` locally on a fresh disposable emulator/device |
 
 ---
 
-## 6. Reproducible Device Testing Procedure (Manual Outside Container)
+## 6. Safe, Non-Destructive Device Testing Procedure (Manual Outside Container)
 
-> **Important:** Because the cloud build environment has no ADB or live Android emulator, on-device `adb install -r` execution is **unverified here** and must be executed locally with a connected device/emulator using the helper script:
+> **Important:** `scripts/rehearse_pantry_upgrade.sh` **never calls `adb uninstall`**. Always target a fresh disposable emulator or clean user profile. Before touching the device, it verifies `python3`, `sha256sum`, `apksigner`, `aapt2`, `adb`, exact SHA-256 digests, valid signatures, identical disposable cert, package ID (`com.aistudio.pantrycards.m4v9qw`), and version progression `10 → 11 → 12` against `scripts/pantry_expected_manifest.json`.
 
 ```bash
-chmod +x scripts/rehearse_pantry_upgrade.sh
-./scripts/rehearse_pantry_upgrade.sh
+chmod +x scripts/rehearse_pantry_upgrade.sh scripts/test_rehearse_preflight.sh
+
+# 1. Verify preflight safety checks locally (uses fake adb adapter; zero device mutations):
+bash scripts/test_rehearse_preflight.sh
+
+# 2. Dry-run preflight against a fresh disposable emulator/device (read-only):
+./scripts/rehearse_pantry_upgrade.sh --serial emulator-5554 --skip-build --dry-run
+
+# 3. Interactive v10 -> v11 -> v12 in-place rehearsal (requires positive confirmation; never uninstalls):
+./scripts/rehearse_pantry_upgrade.sh --serial emulator-5554
 ```
 
-Or run the `adb` steps manually after building:
+Manual steps mirrored by the script:
 1. Build all 4 APKs:
-   `./gradlew :app:assembleDebug :pantry-cards:assembleV10Debug :pantry-cards:assembleV11Debug :pantry-cards:assembleV12Debug`
-2. Install `pantry-cards-v10-debug.apk` (`versionCode = 10`). Open **Pantry Cards**, edit a card, delete one card, toggle compact/sort preferences, and confirm values persist across cold restart (`am force-stop`).
-3. Upgrade without uninstalling via `adb install -r pantry-cards/build/outputs/apk/v11/debug/pantry-cards-v11-debug.apk` (`versionCode = 11`). Verify v10 edits, deletions, and preferences survived, inspect the simulated v11 layout/sort regression, and edit/save a card with an `aisleNote`.
-4. Forward-rollback rescue without uninstalling via `adb install -r pantry-cards/build/outputs/apk/v12/debug/pantry-cards-v12-debug.apk` (`versionCode = 12`). Confirm v10 calm two-column cards and alphabetical sorting are restored, deleted items remain deleted, and editing/saving the v11 card preserves its `aisleNote` in `pantry_cards_store.json`.
+   `./gradlew --offline :app:assembleDebug :pantry-cards:assembleV10Debug :pantry-cards:assembleV11Debug :pantry-cards:assembleV12Debug`
+2. Confirm clean target (`adb -s <serial> shell pm list packages com.aistudio.pantrycards.m4v9qw` returns empty).
+3. Install `pantry-cards-v10-debug.apk` (`versionCode = 10`). Open **Pantry Cards**, create two cards, delete one, toggle sort order, and confirm values persist across cold restart (`am force-stop`).
+4. Upgrade in place (`adb -s <serial> install -r pantry-cards/build/outputs/apk/v11/debug/pantry-cards-v11-debug.apk`). Verify survivor + deletion, then add an `aisleNote`.
+5. Forward-rollback rescue (`adb -s <serial> install -r pantry-cards/build/outputs/apk/v12/debug/pantry-cards-v12-debug.apk`). Confirm alphabetical sort is restored, deleted items stay deleted, edits + `aisleNote` persist across edits & cold restart, and empty fixture never reseeds.
 
 ---
 
@@ -172,12 +187,35 @@ Or run the `adb` steps manually after building:
 ### Frequent Update Journey Tap Count (Observed in Code)
 - **Catalog-to-Install Update Journey**: **3 taps** total — (1) Tap `Update` on an app card (`action_update_<pkg>`), (2) Tap `Install` on `SimulatedInstallPromptDialog` (`simulated_installer_confirm`) when it auto-opens after verification, (3) *(optional)* Tap `Transfers` tab (`nav_tab_transfers`) to inspect queue history (note: step 1 triggers automatic progress ticks and opens the confirm prompt without extra taps).
 
-### Post-Edit Build / Verification Status Notice
-- Regression tests added on disk: `CatalogPolicyEngineTest.kt` (+2 `CatalogViewModel` tests), `CatalogRefinementRegressionTest.kt` (`BackHandler`, IME search, `ActivityScenario.recreate()`, offline notice), and `PantryStoreAndRescueTest.kt` (`w360dp-h640dp`, `fontScale = 2.0f` dialog test).
-- **Important Container Outage Notice**: After saving the surgical fixes above on disk, both `run_command` and `compile_applet` failed with cloud container `504 Gateway Time-out` / `URL_UNREACHABLE`. Consequently, **post-edit APK rebuild, second-pass APK SHA-256 hashes, and post-edit full test/lint rerun are unverified in this session** and must be executed in a local Android SDK checkout before distributing updated APKs:
+### Post-Edit Round 2 Outage Notice (Resolved in Round 3)
+- After saving Round 2 fixes on disk, container outages prevented compiling or re-testing that intermediate snapshot; Round 3 captured the unedited Round 2 baseline on disk (`2026-12-13`, see Section 9) and completed full compilation, lint, APK generation, and expanded regression verification.
 
-```bash
-./gradlew --offline :app:testDebugUnitTest :pantry-cards:testV10DebugUnitTest :pantry-cards:testV11DebugUnitTest :pantry-cards:testV12DebugUnitTest --console=plain
-./gradlew :app:assembleDebug :app:mergeDexRelease :pantry-cards:assembleV10Debug :pantry-cards:assembleV11Debug :pantry-cards:assembleV12Debug :app:lintDebug :pantry-cards:lintV12Debug --console=plain
-```
+---
+
+## 9. Round 3 Hardening, Provenance Reconciliation & Status
+
+### Revision & Artifact Provenance Reconciliation
+- **Git history status**: Unavailable — `.git` is not present in this workspace snapshot, so historical Git commit objects for Round 1 (`df1c164e12d5f9f035bac57854926b98b1780e8e`) and Round 2 (`1bc9dd0c53b75ab8ba239e925fd32cc49fcd43e4`) cannot be checked out locally.
+
+| Snapshot Date / Stage | Artifact | Size (bytes) | APK SHA-256 Prefix / Full | Provenance Findings & Status |
+| --- | --- | --- | --- | --- |
+| Round 1 (`.build-outputs/app-debug.apk`) | `app-debug.apk` | `57,116,818` | `64c42a3767cd151e369db5fbf56b32966c461ffed86d5f53786ebd5154f34adc` | Retained on disk. Already contained Sidecar strings (`"Sidecar"`, no `"Hearth"`), `allowBackup="true"` with backup XML rules, and **449,268 bytes of incremental `zipflinger` ZIP padding** (including a `413,166`-byte hole before `classes6.dex`). Signed by same `debug.keystore` (`aa83b3c8...`). |
+| Round 2 Pre-Edit README Snapshot | `app-debug.apk` | `56,693,383` | `67000e4c51bcfdee1415d6ebc37209e1a65cf7dcab09d6a6f0f4c83b249a4687` | Exact intermediate binary unavailable on disk. Reconciled primary size drop (`-423,435` bytes vs `57,116,818`): `-423,881` bytes comes from eliminating `zipflinger` ZIP gaps during clean packaging (`25,387` bytes vs `449,268` bytes of gaps); **remaining ~446-byte resource/DEX delta marked unresolved** due to missing Round 2 intermediate APK/Git history. |
+| Round 2 On-Disk Baseline (Pre-Round 3 Edits, `2026-12-13`) | `app-debug.apk` / `v10` / `v11` / `v12` | `56,693,323` / `56,174,274` / `56,174,274` / `56,174,286` | `b7c1cf09...` / `62e49703...` / `18d0cf92...` / `7cefcd2e...` | Captured before Round 3 edits: `:app:testDebugUnitTest` passed `14/14`, lint/release DEX passed, **but `:pantry-cards:testV10/11/12DebugUnitTest` failed `4/5` (1 failure each)** because `CardEditorDialog` (`AlertDialog`) still hit a 60s `AppNotIdleException` relayout timeout at `w360dp-h640dp` + `fontScale = 2.0f`. |
+| **Round 3 Candidate (`2026-12-13`)** | See Section 2 | `57,133,594` / `56,294,825` / `56,294,829` / `56,294,845` | `10b57fc4...` / `7aa027f1...` / `20de4edf...` / `264962fc...` | Full verification pass (`16/16` `:app`, `5/5` each `:pantry-cards` v10/v11/v12, `0` lint errors, `7/7` preflight script checks). |
+
+### Before → After: Round 3 Fixes & UX Polish
+1. **Engine Confirmation Lock (`FakeCatalogPolicyEngine.kt`, `CatalogModels.kt`, `CatalogPorts.kt`, `CatalogViewModel.kt`, `ReleaseCatalogEnvironment.kt`)**:
+   - *Before*: `authorizeInternalLocked(isPreInstall = true)` checked only matching `personaId` (permitting Phone ↔ Tablet cross-device confirmation for the same person), and `confirmSystemInstall` did not bind callbacks to a specific transfer `attemptId` inside one synchronized gate.
+   - *After*: Every transfer starts/retries with a monotonic `attemptId`; `confirmSystemInstall(key, expectedAttemptId, userCancelled)` validates inside one `synchronized(lock)` block that `activeDeviceId == key.deviceId`, active session has `PersonaRole.RECIPIENT`, job exists with matching `attemptId` and strict `AWAITING_INSTALL_CONFIRM` stage, and live authorization succeeds without collection withdrawal or device revocation. Competing/stale/cross-device callbacks fail closed without mutating other jobs or installed versions.
+2. **Safe Pantry Rehearsal Preflight (`scripts/rehearse_pantry_upgrade.sh`, `scripts/pantry_expected_manifest.json`, `scripts/test_rehearse_preflight.sh`)**:
+   - *Before*: Script ran `adb uninstall` unconditionally on existing installs and allowed unverified APKs or ambiguous targets.
+   - *After*: Strictly read-only preflight (`adb uninstall` eliminated); requires `--serial`, verified tools (`python3`, `sha256sum`, `apksigner`, `aapt2`, `adb`), upfront validation of `v10 -> v11 -> v12` against `pantry_expected_manifest.json` (`com.aistudio.pantrycards.m4v9qw`, cert `aa83b3c8...`), aborts if `com.aistudio.pantrycards.m4v9qw` already exists on target (requiring a fresh disposable profile/emulator), and requires positive confirmation.
+3. **200% Font-Scale `CardEditorDialog` Fix (`PantryMainActivity.kt`)**:
+   - *Before*: Even after removing `.imePadding()`, Material 3 `AlertDialog` with `usePlatformDefaultWidth = true` and dynamic flow buttons entered a 60-second `AppNotIdleException` relayout loop at `w360dp-h640dp` + `fontScale = 2.0f` across `v10`, `v11`, and `v12`.
+   - *After*: Replaced `AlertDialog` with explicit `Dialog(DialogProperties(usePlatformDefaultWidth = false))` + bounded `Surface` + `Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())` + pinned `Cancel`/`Save` row. All 3 Pantry test variants (`v10`, `v11`, `v12`) now pass `5/5` cleanly including field edits (`title`, `quantity`, `category`, `v11 aisleNote`), reopening verification, and non-destructive `Cancel`.
+4. **Optional Round 3 UX & Accessibility Polish**:
+   - Concise recovery buttons (`Check Enroll`, `Inspect App`, `Resume`/`Retry`) beside blocked/cancelled transfers (`CatalogBrowseAndDetail.kt`, `EnrollmentAndTransfersScreens.kt`, `CatalogShell.kt`).
+   - Accessible `install_prompt_device_publisher_summary` card (`semantics(mergeDescendants = true)`) displaying target device label, device ID, and publisher before confirmation (`CatalogShell.kt`).
+   - Pinned Demo Drawer header/Close button, TalkBack `heading()`/`onClickLabel` semantics, verified solid-surface nav fallback, and zero-PII `rehearsal_progression_summary` card (`DebugRehearsalDrawer.kt`).
 

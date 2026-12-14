@@ -77,6 +77,7 @@ fun CatalogBrowsePane(
     onCancelTransfer: (TransferJobKey) -> Unit,
     onRetryTransfer: (TransferJobKey) -> Unit,
     onOpenInstallPrompt: (TransferJobKey) -> Unit,
+    onOpenEnroll: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val activeDevice = uiState.policySnapshot.activeDevice
@@ -86,7 +87,8 @@ fun CatalogBrowsePane(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .imePadding(),
+            .imePadding()
+            .testTag("catalog_browse_lazy_column"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -183,6 +185,7 @@ fun CatalogBrowsePane(
                         onCancelTransfer = { job?.let { onCancelTransfer(it.key) } },
                         onRetryTransfer = { job?.let { onRetryTransfer(it.key) } },
                         onOpenInstallPrompt = { job?.let { onOpenInstallPrompt(it.key) } },
+                        onOpenEnroll = onOpenEnroll,
                     )
                 }
             }
@@ -209,6 +212,7 @@ fun CatalogBrowsePane(
                         onCancelTransfer = { job?.let { onCancelTransfer(it.key) } },
                         onRetryTransfer = { job?.let { onRetryTransfer(it.key) } },
                         onOpenInstallPrompt = { job?.let { onOpenInstallPrompt(it.key) } },
+                        onOpenEnroll = onOpenEnroll,
                     )
                 }
             }
@@ -257,6 +261,7 @@ private fun CatalogAppRowCard(
     onCancelTransfer: () -> Unit,
     onRetryTransfer: () -> Unit,
     onOpenInstallPrompt: () -> Unit,
+    onOpenEnroll: () -> Unit,
 ) {
     val border = if (isSelected) {
         BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
@@ -344,6 +349,8 @@ private fun CatalogAppRowCard(
                     onCancel = onCancelTransfer,
                     onRetry = onRetryTransfer,
                     onConfirmInstall = onOpenInstallPrompt,
+                    onOpenEnroll = onOpenEnroll,
+                    onInspectApp = onSelect,
                 )
             } else {
                 Row(
@@ -414,12 +421,15 @@ private fun InfoPill(text: String, highlighted: Boolean) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TransferProgressInline(
     job: TransferJob,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
     onConfirmInstall: () -> Unit,
+    onOpenEnroll: (() -> Unit)? = null,
+    onInspectApp: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -453,7 +463,10 @@ fun TransferProgressInline(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             when (job.stage) {
                 TransferStage.DOWNLOADING, TransferStage.AUTHORIZING, TransferStage.VERIFYING -> {
                     OutlinedButton(
@@ -482,9 +495,36 @@ fun TransferProgressInline(
                 TransferStage.FAILED, TransferStage.CANCELLED -> {
                     Button(
                         onClick = onRetry,
-                        modifier = Modifier.minimumInteractiveComponentSize(),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("retry_transfer_${job.key.packageId}"),
                     ) {
-                        Text("Retry")
+                        Text(if (job.stage == TransferStage.CANCELLED) "Resume" else "Retry")
+                    }
+                    when (job.failureStage) {
+                        com.example.domain.FailureStage.AUTHORIZATION -> if (onOpenEnroll != null) {
+                            OutlinedButton(
+                                onClick = onOpenEnroll,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("recovery_enroll_${job.key.packageId}"),
+                            ) {
+                                Text("Check Enroll")
+                            }
+                        }
+                        com.example.domain.FailureStage.ARTIFACT_VERIFICATION,
+                        com.example.domain.FailureStage.INSTALLER,
+                        com.example.domain.FailureStage.OFFLINE,
+                        null -> if (onInspectApp != null) {
+                            OutlinedButton(
+                                onClick = onInspectApp,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("recovery_inspect_${job.key.packageId}"),
+                            ) {
+                                Text("Inspect App")
+                            }
+                        }
                     }
                 }
                 TransferStage.INSTALLED -> Unit
@@ -507,6 +547,7 @@ fun AppDetailPane(
     onCancelTransfer: (TransferJobKey) -> Unit,
     onRetryTransfer: (TransferJobKey) -> Unit,
     onOpenInstallPrompt: (TransferJobKey) -> Unit,
+    onOpenEnroll: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (showBackButton && app != null) {
@@ -575,7 +616,9 @@ fun AppDetailPane(
                 Text(
                     text = app.name,
                     style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.testTag("detail_app_title"),
+                    modifier = Modifier
+                        .semantics { heading() }
+                        .testTag("detail_app_title"),
                 )
                 Text(
                     text = "${app.collectionName} collection · ${app.publisher}",
@@ -602,6 +645,7 @@ fun AppDetailPane(
                         onCancel = { onCancelTransfer(job.key) },
                         onRetry = { onRetryTransfer(job.key) },
                         onConfirmInstall = { onOpenInstallPrompt(job.key) },
+                        onOpenEnroll = onOpenEnroll,
                     )
                 }
             }
