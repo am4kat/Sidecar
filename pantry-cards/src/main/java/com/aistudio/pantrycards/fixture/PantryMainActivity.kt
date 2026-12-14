@@ -7,6 +7,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -55,7 +58,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -260,10 +265,19 @@ fun PantryCardsScreen(
                 },
                 actions = {
                     if (state is StoreLoadResult.Ready) {
+                        val sortStateText = if (variantCode == 11) {
+                            "v11 regression sort active"
+                        } else if (state.data.preferences.sortAscending) {
+                            "Sorted A to Z"
+                        } else {
+                            "Sorted Z to A"
+                        }
                         IconButton(
                             onClick = controller::toggleSortOrder,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .semantics { stateDescription = sortStateText }
                                 .testTag("pantry_sort_button"),
                         ) {
                             Icon(Icons.Outlined.SortByAlpha, contentDescription = "Toggle sort order")
@@ -505,6 +519,7 @@ private fun PantryCardItem(
                     onClick = onEdit,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                         .testTag("pantry_edit_${card.id}"),
                 ) {
                     Icon(Icons.Outlined.Edit, contentDescription = "Edit ${card.title}")
@@ -513,6 +528,7 @@ private fun PantryCardItem(
                     onClick = onDelete,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                         .testTag("pantry_delete_${card.id}"),
                 ) {
                     Icon(Icons.Outlined.Delete, contentDescription = "Delete ${card.title}")
@@ -522,6 +538,7 @@ private fun PantryCardItem(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CardEditorDialog(
     draft: EditorDraft,
@@ -530,6 +547,7 @@ private fun CardEditorDialog(
     onDismiss: () -> Unit,
     onSave: () -> Unit,
 ) {
+    val dialogTitle = if (draft.editingCardId == null) "Add pantry card" else "Edit pantry card"
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -537,10 +555,11 @@ private fun CardEditorDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
                 .widthIn(max = 440.dp)
                 .heightIn(max = 560.dp)
                 .imePadding()
+                .semantics { paneTitle = dialogTitle }
                 .testTag("pantry_editor_dialog"),
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -549,11 +568,11 @@ private fun CardEditorDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = if (draft.editingCardId == null) "Add pantry card" else "Edit pantry card",
+                    text = dialogTitle,
                     style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.semantics { heading() },
                 )
@@ -611,26 +630,29 @@ private fun CardEditorDialog(
                         )
                     }
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
                         onClick = onDismiss,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .heightIn(min = 48.dp)
                             .testTag("editor_cancel_button"),
                     ) {
-                        Text("Cancel")
+                        Text("Cancel", maxLines = 1)
                     }
                     Button(
                         onClick = onSave,
                         enabled = draft.title.isNotBlank() && draft.quantity.isNotBlank(),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .heightIn(min = 48.dp)
                             .testTag("editor_save_button"),
                     ) {
-                        Text("Save")
+                        Text("Save", maxLines = 1)
                     }
                 }
             }

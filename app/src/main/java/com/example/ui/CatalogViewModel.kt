@@ -89,9 +89,14 @@ class CatalogViewModel(
     }
 
     private fun invalidateOutstandingWorkForReset() {
-        val runners = activeRunners.values.toList()
-        activeRunners.clear()
-        runners.forEach { it.job.cancel() }
+        val iterator = activeRunners.entries.iterator()
+        while (iterator.hasNext()) {
+            val (_, runner) = iterator.next()
+            if (runner.token.scenarioGeneration != observedGeneration) {
+                iterator.remove()
+                runner.job.cancel()
+            }
+        }
         val currentPrompt = _pendingInstallPrompt.value
         if (currentPrompt != null && currentPrompt.scenarioGeneration != observedGeneration) {
             _pendingInstallPrompt.value = null
@@ -312,6 +317,27 @@ class CatalogViewModel(
         val targetAttemptId = expectedAttemptId ?: liveJob?.attemptId
         val targetGeneration = expectedGeneration ?: liveJob?.scenarioGeneration ?: snap.scenarioGeneration
 
+        val matchesEligible = liveJob != null &&
+            liveJob.scenarioGeneration == snap.scenarioGeneration &&
+            (expectedAttemptId == null || liveJob.attemptId == expectedAttemptId) &&
+            (expectedGeneration == null || liveJob.scenarioGeneration == expectedGeneration) &&
+            !liveJob.isTerminal
+
+        if (!matchesEligible) {
+            environment.retrieval.cancelTransfer(
+                key = key,
+                expectedAttemptId = targetAttemptId,
+                expectedGeneration = targetGeneration,
+            )
+            return
+        }
+
+        val cancelled = environment.retrieval.cancelTransfer(
+            key = key,
+            expectedAttemptId = targetAttemptId,
+            expectedGeneration = targetGeneration,
+        ) ?: return
+
         if (activeRunners[key]?.token?.let {
                 it.attemptId == targetAttemptId && it.scenarioGeneration == targetGeneration
             } == true
@@ -328,34 +354,75 @@ class CatalogViewModel(
             _pendingInstallPrompt.value = null
         }
 
-        val cancelled = environment.retrieval.cancelTransfer(
+        _feedbackBanner.value = cancelled.statusMessage
+    }
+
+    fun retryTransfer(
+        key: TransferJobKey,
+        expectedAttemptId: Long? = null,
+        expectedGeneration: Long? = null,
+        autoAdvance: Boolean = true,
+    ) {
+        val snap = environment.state.value
+        val liveJob = snap.transferJobs[key]
+        val targetAttemptId = expectedAttemptId ?: liveJob?.attemptId
+        val targetGeneration = expectedGeneration ?: liveJob?.scenarioGeneration ?: snap.scenarioGeneration
+
+        val matchesEligible = liveJob != null &&
+            liveJob.scenarioGeneration == snap.scenarioGeneration &&
+            (expectedAttemptId == null || liveJob.attemptId == expectedAttemptId) &&
+            (expectedGeneration == null || liveJob.scenarioGeneration == expectedGeneration) &&
+            (liveJob.stage == TransferStage.FAILED || liveJob.stage == TransferStage.CANCELLED)
+
+        if (!matchesEligible) {
+            environment.retrieval.retryTransfer(
+                key = key,
+                expectedAttemptId = targetAttemptId,
+                expectedGeneration = targetGeneration,
+            )
+            return
+        }
+
+        val retried = environment.retrieval.retryTransfer(
             key = key,
             expectedAttemptId = targetAttemptId,
             expectedGeneration = targetGeneration,
-        )
-        if (cancelled != null) {
-            _feedbackBanner.value = cancelled.statusMessage
-        }
-    }
+        ) ?: return
 
-    fun retryTransfer(key: TransferJobKey, autoAdvance: Boolean = true) {
-        activeRunners.remove(key)?.job?.cancel()
-        if (_pendingInstallPrompt.value?.key == key) {
+        if (activeRunners[key]?.token?.let {
+                it.attemptId == targetAttemptId && it.scenarioGeneration == targetGeneration
+            } == true
+        ) {
+            activeRunners.remove(key)?.job?.cancel()
+        }
+
+        val currentPrompt = _pendingInstallPrompt.value
+        if (currentPrompt != null &&
+            currentPrompt.key == key &&
+            currentPrompt.attemptId == targetAttemptId &&
+            currentPrompt.scenarioGeneration == targetGeneration
+        ) {
             _pendingInstallPrompt.value = null
         }
-        val retried = environment.retrieval.retryTransfer(key)
-        if (retried != null && retried.stage != TransferStage.FAILED && autoAdvance) {
+
+        if (retried.stage != TransferStage.FAILED && autoAdvance) {
             launchTransferStepper(retried.key, retried.attemptId, retried.scenarioGeneration)
-        } else if (retried?.stage == TransferStage.FAILED) {
+        } else if (retried.stage == TransferStage.FAILED) {
             _feedbackBanner.value = retried.statusMessage
         }
     }
 
-    fun openInstallPrompt(key: TransferJobKey) {
+    fun openInstallPrompt(
+        key: TransferJobKey,
+        expectedAttemptId: Long? = null,
+        expectedGeneration: Long? = null,
+    ) {
         val snap = environment.state.value
         val job = snap.transferJobs[key] ?: return
         if (job.stage == TransferStage.AWAITING_INSTALL_CONFIRM &&
-            job.scenarioGeneration == snap.scenarioGeneration
+            job.scenarioGeneration == snap.scenarioGeneration &&
+            (expectedAttemptId == null || job.attemptId == expectedAttemptId) &&
+            (expectedGeneration == null || job.scenarioGeneration == expectedGeneration)
         ) {
             _pendingInstallPrompt.value = PendingInstallPrompt(key, job.attemptId, job.scenarioGeneration)
         }

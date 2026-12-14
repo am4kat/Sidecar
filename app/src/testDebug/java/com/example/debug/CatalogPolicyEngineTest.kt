@@ -590,4 +590,69 @@ class CatalogPolicyEngineTest {
             Dispatchers.setMain(testDispatcher)
         }
     }
+
+    @Test
+    fun `engine and viewmodel atomically validate eligible stage attemptId and scenarioGeneration on retry and cancel`() = runTest {
+        val schedulerDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(schedulerDispatcher)
+        try {
+            val vm = CatalogViewModel(SavedStateHandle(), engine)
+            val collectJob = launch { vm.uiState.collect {} }
+            val pkg = SyntheticSeedFixtures.PKG_HOME_PANTRY
+            val phoneKey = TransferJobKey(SyntheticSeedFixtures.DEVICE_ROWAN_PHONE, pkg)
+
+            // Retry before any job exists -> null
+            assertNull(engine.retryTransfer(phoneKey))
+
+            // Start A (DOWNLOADING): retry in DOWNLOADING is ineligible -> rejected atomically
+            vm.startTransfer(pkg, autoAdvance = true)
+            testScheduler.runCurrent()
+            val attemptA = engine.state.value.transferJobs[phoneKey]!!
+            assertEquals(TransferStage.DOWNLOADING, attemptA.stage)
+            assertNull(engine.retryTransfer(phoneKey, attemptA.attemptId, attemptA.scenarioGeneration))
+            vm.retryTransfer(phoneKey, expectedAttemptId = attemptA.attemptId, expectedGeneration = attemptA.scenarioGeneration)
+            testScheduler.advanceTimeBy(450L)
+            testScheduler.runCurrent()
+            assertEquals(attemptA.attemptId, engine.state.value.transferJobs[phoneKey]!!.attemptId)
+            assertEquals(0.45f, engine.state.value.transferJobs[phoneKey]!!.progress, 0.001f)
+
+            // Current cancel works cleanly; second cancel on terminal CANCELLED rejects atomically
+            vm.cancelTransfer(phoneKey, expectedAttemptId = attemptA.attemptId, expectedGeneration = attemptA.scenarioGeneration)
+            testScheduler.runCurrent()
+            assertEquals(TransferStage.CANCELLED, engine.state.value.transferJobs[phoneKey]?.stage)
+            assertNull(engine.cancelTransfer(phoneKey, attemptA.attemptId, attemptA.scenarioGeneration))
+
+            // Current retry works on CANCELLED -> starts attemptB
+            vm.retryTransfer(phoneKey, expectedAttemptId = attemptA.attemptId, expectedGeneration = attemptA.scenarioGeneration, autoAdvance = false)
+            testScheduler.runCurrent()
+            val attemptB = engine.state.value.transferJobs[phoneKey]!!
+            assertTrue(attemptB.attemptId > attemptA.attemptId)
+            assertEquals(TransferStage.DOWNLOADING, attemptB.stage)
+
+            // Advance B to AWAITING_INSTALL_CONFIRM -> retry while awaiting prompt rejects; stale attemptA retry/cancel also reject
+            repeat(3) { vm.stepTransferOnce(phoneKey) }
+            testScheduler.runCurrent()
+            assertEquals(TransferStage.AWAITING_INSTALL_CONFIRM, engine.state.value.transferJobs[phoneKey]?.stage)
+            assertNotNull(vm.uiState.value.pendingInstallPrompt)
+
+            vm.retryTransfer(phoneKey, expectedAttemptId = attemptB.attemptId, expectedGeneration = attemptB.scenarioGeneration)
+            vm.retryTransfer(phoneKey, expectedAttemptId = attemptA.attemptId, expectedGeneration = attemptA.scenarioGeneration)
+            vm.cancelTransfer(phoneKey, expectedAttemptId = attemptA.attemptId, expectedGeneration = attemptA.scenarioGeneration)
+            testScheduler.runCurrent()
+
+            assertEquals(attemptB.attemptId, engine.state.value.transferJobs[phoneKey]?.attemptId)
+            assertEquals(TransferStage.AWAITING_INSTALL_CONFIRM, engine.state.value.transferJobs[phoneKey]?.stage)
+            assertEquals(attemptB.attemptId, vm.uiState.value.pendingInstallPrompt?.attemptId)
+
+            // Complete B cleanly once; subsequent retry and cancel in terminal INSTALLED reject cleanly
+            vm.resolveInstallPrompt(vm.uiState.value.pendingInstallPrompt!!, userCancelled = false)
+            testScheduler.runCurrent()
+            assertEquals(TransferStage.INSTALLED, engine.state.value.transferJobs[phoneKey]?.stage)
+            assertNull(engine.retryTransfer(phoneKey, attemptB.attemptId, attemptB.scenarioGeneration))
+            assertNull(engine.cancelTransfer(phoneKey, attemptB.attemptId, attemptB.scenarioGeneration))
+            collectJob.cancel()
+        } finally {
+            Dispatchers.setMain(testDispatcher)
+        }
+    }
 }

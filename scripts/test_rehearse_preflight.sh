@@ -67,19 +67,26 @@ if [[ "${1:-}" == "install" ]]; then
   exit 0
 fi
 if [[ "${1:-}" == "shell" && "${2:-}" == "dumpsys" && "${3:-}" == "package" ]]; then
-  if [[ -n "${FAKE_FORCE_DUMPSYS_BEFORE_V12:-}" && -f "${FAKE_INSTALLED_CODE_FILE:-}" ]]; then
-    read -r cur_c _ < "${FAKE_INSTALLED_CODE_FILE}"
-    if [[ "$cur_c" == "11" && "${FAKE_PRE_V12_MISMATCH_ONCE:-0}" == "1" ]]; then
-      # Simulate tampered/wrong versionCode on target right before v12 upgrade check.
-      echo "    versionCode=10 minSdk=28 targetSdk=36"
-      echo "    versionName=1.0.10"
-      exit 0
-    fi
-  fi
   if [[ -n "${FAKE_INSTALLED_CODE_FILE:-}" && -f "${FAKE_INSTALLED_CODE_FILE}" ]]; then
-    read -r code vname < "${FAKE_INSTALLED_CODE_FILE}"
-    echo "    versionCode=$code minSdk=28 targetSdk=36"
-    echo "    versionName=$vname"
+    read -r cur_c cur_v < "${FAKE_INSTALLED_CODE_FILE}"
+    if [[ "$cur_c" == "11" ]]; then
+      count=0
+      if [[ -n "${FAKE_V11_DUMPSYS_COUNT_FILE:-}" && -f "${FAKE_V11_DUMPSYS_COUNT_FILE}" ]]; then
+        read -r count < "${FAKE_V11_DUMPSYS_COUNT_FILE}" || count=0
+      fi
+      count=$((count + 1))
+      if [[ -n "${FAKE_V11_DUMPSYS_COUNT_FILE:-}" ]]; then
+        echo "$count" > "${FAKE_V11_DUMPSYS_COUNT_FILE}"
+      fi
+      if [[ "${FAKE_PRE_V12_MISMATCH_SECOND_CHECK:-0}" == "1" && "$count" -eq 2 ]]; then
+        # Independently pass post-v11 check (count==1) and inject mismatch ONLY on the second v11 check right before v12 (count==2).
+        echo "    versionCode=10 minSdk=28 targetSdk=36"
+        echo "    versionName=1.0.10"
+        exit 0
+      fi
+    fi
+    echo "    versionCode=$cur_c minSdk=28 targetSdk=36"
+    echo "    versionName=$cur_v"
     exit 0
   fi
   exit 0
@@ -92,6 +99,14 @@ export FAKE_ADB_LOG="$LOG_FILE"
 export ADB_BIN="$FAKE_ADB"
 export APKSIGNER_BIN="${APKSIGNER_BIN:-$(ls -d "${ANDROID_SDK_ROOT}"/build-tools/*/apksigner | sort -V | tail -n1)}"
 export AAPT2_BIN="${AAPT2_BIN:-$(ls -d "${ANDROID_SDK_ROOT}"/build-tools/*/aapt2 | sort -V | tail -n1)}"
+
+PASS_COUNT=0
+record_pass() {
+  local label="$1"
+  local msg="$2"
+  PASS_COUNT=$((PASS_COUNT + 1))
+  echo "PASS [$label]: $msg"
+}
 
 assert_zero_mutations() {
   local label="$1"
@@ -117,7 +132,7 @@ expect_fail() {
     exit 1
   fi
   assert_zero_mutations "$label"
-  echo "PASS [$label]: Rejected cleanly (exit=$rc, zero mutations) -> $(tail -n1 "$TMP_DIR/out.log")"
+  record_pass "$label" "Rejected cleanly (exit=$rc, zero mutations) -> $(tail -n1 "$TMP_DIR/out.log")"
 }
 
 # 1. Wrong Pantry digest -> exit 21
@@ -175,7 +190,7 @@ if grep -q "com.aistudio.hearthcatalog.k7m2px" "$LOG_FILE"; then
   cat "$LOG_FILE"
   exit 1
 fi
-echo "PASS [pantry_only_ignores_sidecar]: Pantry-only default stayed strictly scoped to Pantry Cards."
+record_pass "pantry_only_ignores_sidecar" "Pantry-only default stayed strictly scoped to Pantry Cards."
 
 FAKE_OCCUPIED_SIDECAR=1 expect_fail 32 "occupied_sidecar" bash scripts/rehearse_pantry_upgrade.sh --serial emulator-5554 --include-sidecar --skip-build --dry-run --confirm-disposable
 
@@ -219,39 +234,124 @@ expect_fail 26 "malformed_manifest_incomplete" bash scripts/rehearse_pantry_upgr
 
 # 13. Clean dry-runs for BOTH supported selections (Pantry-only & --include-sidecar)
 : > "$LOG_FILE"
-bash scripts/rehearse_pantry_upgrade.sh --serial emulator-5554 --skip-build --dry-run --confirm-disposable
+bash scripts/rehearse_pantry_upgrade.sh --serial emulator-5554 --skip-build --dry-run --confirm-disposable >/dev/null
 assert_zero_mutations "clean_dry_run_pantry_only"
-echo "PASS [clean_dry_run_pantry_only]: Exited 0 with read-only Pantry-only preflight."
+record_pass "clean_dry_run_pantry_only" "Exited 0 with read-only Pantry-only preflight."
 
 : > "$LOG_FILE"
-bash scripts/rehearse_pantry_upgrade.sh --serial emulator-5554 --include-sidecar --skip-build --dry-run --confirm-disposable
+bash scripts/rehearse_pantry_upgrade.sh --serial emulator-5554 --include-sidecar --skip-build --dry-run --confirm-disposable >/dev/null
 assert_zero_mutations "clean_dry_run_include_sidecar"
 if ! grep -q "com.aistudio.hearthcatalog.k7m2px" "$LOG_FILE" || ! grep -q "com.aistudio.pantrycards.m4v9qw" "$LOG_FILE"; then
   echo "FAIL [clean_dry_run_include_sidecar]: Expected both Sidecar and Pantry preflight package queries!"
   cat "$LOG_FILE"
   exit 1
 fi
-echo "PASS [clean_dry_run_include_sidecar]: Exited 0 with read-only Sidecar + Pantry preflight."
+record_pass "clean_dry_run_include_sidecar" "Exited 0 with read-only Sidecar + Pantry preflight."
 
-# 14. Upgrade stage version recheck aborts before installing v12 when installed version mismatches -> exit 37
+# 14. Post-v11 inspection passes (count==1), and second v11 inspection immediately before v12 aborts (count==2) BEFORE installing v12 -> exit 37
 : > "$LOG_FILE"
 CODE_FILE="$TMP_DIR/installed_code.txt"
+V11_COUNT_FILE="$TMP_DIR/v11_dumpsys_count.txt"
+rm -f "$CODE_FILE" "$V11_COUNT_FILE"
 set +e
-FAKE_INSTALLED_CODE_FILE="$CODE_FILE" FAKE_FORCE_DUMPSYS_BEFORE_V12=1 FAKE_PRE_V12_MISMATCH_ONCE=1 \
+FAKE_INSTALLED_CODE_FILE="$CODE_FILE" FAKE_V11_DUMPSYS_COUNT_FILE="$V11_COUNT_FILE" FAKE_PRE_V12_MISMATCH_SECOND_CHECK=1 \
   bash scripts/rehearse_pantry_upgrade.sh --serial emulator-5554 --skip-build --confirm-disposable <<'INPUTS' >"$TMP_DIR/upgrade_abort.log" 2>&1
 
 
 INPUTS
 rc_upgrade=$?
 set -e
+v11_dumpsys_count="$(cat "$V11_COUNT_FILE" 2>/dev/null || echo 0)"
 if [[ "$rc_upgrade" -ne 37 ]]; then
   echo "FAIL [upgrade_version_mismatch_abort]: Expected exit=37, got exit=$rc_upgrade"
   cat "$TMP_DIR/upgrade_abort.log"
   exit 1
 fi
+if [[ "$v11_dumpsys_count" -ne 2 ]]; then
+  echo "FAIL [upgrade_version_mismatch_abort]: Expected 2 v11 dumpsys checks (post-v11 + pre-v12), saw $v11_dumpsys_count"
+  cat "$TMP_DIR/upgrade_abort.log"
+  exit 1
+fi
+if ! grep -q "CONFIRMED ON DEVICE: com.aistudio.pantrycards.m4v9qw versionCode=11 versionName=1.1.11" "$TMP_DIR/upgrade_abort.log"; then
+  echo "FAIL [upgrade_version_mismatch_abort]: Post-v11 confirmation missing; mismatch fired too early!"
+  cat "$TMP_DIR/upgrade_abort.log"
+  exit 1
+fi
+if ! grep -q "Manual check (v11):" "$TMP_DIR/upgrade_abort.log"; then
+  echo "FAIL [upgrade_version_mismatch_abort]: Did not reach manual v11 step before pre-v12 abort!"
+  cat "$TMP_DIR/upgrade_abort.log"
+  exit 1
+fi
 if grep -q "install -r .*v12" "$LOG_FILE"; then
-  echo "FAIL [upgrade_version_mismatch_abort]: v12 install ran despite version mismatch!"
+  echo "FAIL [upgrade_version_mismatch_abort]: v12 install ran despite second v11 version mismatch!"
   cat "$LOG_FILE"
   exit 1
 fi
-echo "PASS [upgrade_version_mismatch_abort]: Stopped cleanly before v12 install (exit=37) -> $(tail -n1 "$TMP_DIR/upgrade_abort.log")"
+record_pass "upgrade_version_mismatch_before_v12" "Post-v11 check #1 confirmed 11/1.1.11; second check #2 detected 10/1.0.10 mismatch and aborted (exit=37) before v12 install."
+
+# 15. Separated data verification: SKIPPED reports PENDING cleanly while installation reports PASSED -> exit 0
+: > "$LOG_FILE"
+rm -f "$CODE_FILE" "$V11_COUNT_FILE"
+FAKE_INSTALLED_CODE_FILE="$CODE_FILE" FAKE_V11_DUMPSYS_COUNT_FILE="$V11_COUNT_FILE" \
+  bash scripts/rehearse_pantry_upgrade.sh --serial emulator-5554 --skip-build --confirm-disposable --skip-data-verification <<'INPUTS' >"$TMP_DIR/data_pending.log" 2>&1
+
+
+INPUTS
+if ! grep -q "Installation status: PASSED" "$TMP_DIR/data_pending.log" || \
+   ! grep -q "v12_new_edit_survived_restart=PENDING" "$TMP_DIR/data_pending.log" || \
+   ! grep -q "v12_aisle_note_and_sort_persisted=PENDING" "$TMP_DIR/data_pending.log" || \
+   ! grep -q "v12_deleted_cards_stayed_absent=PENDING" "$TMP_DIR/data_pending.log" || \
+   ! grep -q "Data verification status: PENDING" "$TMP_DIR/data_pending.log"; then
+  echo "FAIL [rehearsal_data_verification_pending_when_skipped]: Expected separated Installation=PASSED and Data verification=PENDING!"
+  cat "$TMP_DIR/data_pending.log"
+  exit 1
+fi
+record_pass "rehearsal_data_verification_pending_when_skipped" "Separated Installation=PASSED and Data verification=PENDING on skip."
+
+# 16. Separated data verification: all 3 operator checks PASSED -> exit 0
+: > "$LOG_FILE"
+rm -f "$CODE_FILE" "$V11_COUNT_FILE"
+FAKE_INSTALLED_CODE_FILE="$CODE_FILE" FAKE_V11_DUMPSYS_COUNT_FILE="$V11_COUNT_FILE" \
+  bash scripts/rehearse_pantry_upgrade.sh --serial emulator-5554 --skip-build --confirm-disposable <<'INPUTS' >"$TMP_DIR/data_pass.log" 2>&1
+
+
+yes
+yes
+yes
+INPUTS
+if ! grep -q "Installation status: PASSED" "$TMP_DIR/data_pass.log" || \
+   ! grep -q "v12_new_edit_survived_restart=PASSED" "$TMP_DIR/data_pass.log" || \
+   ! grep -q "v12_aisle_note_and_sort_persisted=PASSED" "$TMP_DIR/data_pass.log" || \
+   ! grep -q "v12_deleted_cards_stayed_absent=PASSED" "$TMP_DIR/data_pass.log" || \
+   ! grep -q "Data verification status: PASSED" "$TMP_DIR/data_pass.log"; then
+  echo "FAIL [rehearsal_data_verification_passed]: Expected Installation=PASSED and Data verification=PASSED!"
+  cat "$TMP_DIR/data_pass.log"
+  exit 1
+fi
+record_pass "rehearsal_data_verification_passed" "Recorded Installation=PASSED and all 3 v12 data checks=PASSED."
+
+# 17. Separated data verification: failed data check keeps Installation=PASSED separate and aborts exit=38
+: > "$LOG_FILE"
+rm -f "$CODE_FILE" "$V11_COUNT_FILE"
+set +e
+FAKE_INSTALLED_CODE_FILE="$CODE_FILE" FAKE_V11_DUMPSYS_COUNT_FILE="$V11_COUNT_FILE" \
+  bash scripts/rehearse_pantry_upgrade.sh --serial emulator-5554 --skip-build --confirm-disposable <<'INPUTS' >"$TMP_DIR/data_fail.log" 2>&1
+
+
+yes
+no
+yes
+INPUTS
+rc_data_fail=$?
+set -e
+if [[ "$rc_data_fail" -ne 38 ]] || \
+   ! grep -q "Installation status: PASSED" "$TMP_DIR/data_fail.log" || \
+   ! grep -q "v12_aisle_note_and_sort_persisted=FAILED" "$TMP_DIR/data_fail.log" || \
+   ! grep -q "Data verification status: FAILED" "$TMP_DIR/data_fail.log"; then
+  echo "FAIL [rehearsal_data_verification_failed]: Expected exit=38 with Installation=PASSED and Data verification=FAILED (got rc=$rc_data_fail)!"
+  cat "$TMP_DIR/data_fail.log"
+  exit 1
+fi
+record_pass "rehearsal_data_verification_failed" "Reported Installation=PASSED separately from Data verification=FAILED (exit=38)."
+
+echo "SUMMARY: $PASS_COUNT scenarios PASSED (fake-ADB preflight, second pre-v12 mismatch abort, and separated v12 data verification)."

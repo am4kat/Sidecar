@@ -20,20 +20,22 @@ DRY_RUN=0
 SKIP_BUILD=0
 CONFIRM_DISPOSABLE=0
 INCLUDE_SIDECAR=0
+SKIP_DATA_VERIFICATION=0
 
 usage() {
   cat <<'EOF'
 Usage: scripts/rehearse_pantry_upgrade.sh --serial <device-serial> [options]
 
 Options:
-  --serial <id>           Explicitly target an authorized disposable emulator or test device (required; ANDROID_SERIAL ignored).
-  --manifest <path>       Expected APK manifest JSON (default: scripts/pantry_expected_manifest.json).
-  --include-sidecar       Also preflight-check and install Sidecar debug APK alongside Pantry Cards.
-  --no-sidecar            Keep default Pantry-only scope (explicit alias).
-  --skip-build            Verify existing APKs instead of running Gradle assemble tasks.
-  --dry-run               Run all verifier/manifest/signature/read-only target preflights and exit 0 without mutations.
-  --confirm-disposable    Non-interactive positive confirmation that target profile is disposable.
-  -h, --help              Show this help text.
+  --serial <id>             Explicitly target an authorized disposable emulator or test device (required; ANDROID_SERIAL ignored).
+  --manifest <path>         Expected APK manifest JSON (default: scripts/pantry_expected_manifest.json).
+  --include-sidecar         Also preflight-check and install Sidecar debug APK alongside Pantry Cards.
+  --no-sidecar              Keep default Pantry-only scope (explicit alias).
+  --skip-build              Verify existing APKs instead of running Gradle assemble tasks.
+  --dry-run                 Run all verifier/manifest/signature/read-only target preflights and exit 0 without mutations.
+  --confirm-disposable      Non-interactive positive confirmation that target profile is disposable.
+  --skip-data-verification  Skip interactive post-install v12 data checks and report data verification as PENDING.
+  -h, --help                Show this help text.
 EOF
 }
 
@@ -78,6 +80,10 @@ while [[ $# -gt 0 ]]; do
       CONFIRM_DISPOSABLE=1
       shift
       ;;
+    --skip-data-verification)
+      SKIP_DATA_VERIFICATION=1
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -119,7 +125,7 @@ require_tool() {
   fi
 }
 
-echo "[1/7] Checking required verification tools..."
+echo "[1/8] Checking required verification tools..."
 require_tool "python3" "$PYTHON_BIN"
 require_tool "sha256sum" "$SHA256_BIN"
 require_tool "apksigner" "$APKSIGNER_BIN"
@@ -245,23 +251,23 @@ eval "$MANIFEST_ENV"
 
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
   if [[ "$INCLUDE_SIDECAR" -eq 1 ]]; then
-    echo "[2/7] Building Sidecar (debug) and Pantry Cards v10, v11, v12 APKs..."
+    echo "[2/8] Building Sidecar (debug) and Pantry Cards v10, v11, v12 APKs..."
     ./gradlew --offline :app:assembleDebug \
       :pantry-cards:assembleV10Debug \
       :pantry-cards:assembleV11Debug \
       :pantry-cards:assembleV12Debug --console=plain
   else
-    echo "[2/7] Building Pantry Cards v10, v11, v12 APKs (Pantry-only scope)..."
+    echo "[2/8] Building Pantry Cards v10, v11, v12 APKs (Pantry-only scope)..."
     ./gradlew --offline \
       :pantry-cards:assembleV10Debug \
       :pantry-cards:assembleV11Debug \
       :pantry-cards:assembleV12Debug --console=plain
   fi
 else
-  echo "[2/7] Skipping Gradle build (--skip-build); validating retained APKs against manifest..."
+  echo "[2/8] Skipping Gradle build (--skip-build); validating retained APKs against manifest..."
 fi
 
-echo "[3/7] Verifying selected APKs (package, versions, SHA-256 digests, signatures & expected certificates)..."
+echo "[3/8] Verifying selected APKs (package, versions, SHA-256 digests, signatures & expected certificates)..."
 
 verify_apk() {
   local label="$1"
@@ -332,7 +338,7 @@ if [[ "$INCLUDE_SIDECAR" -eq 1 ]]; then
   verify_apk "sidecar" "$SIDECAR_PKG" "$SIDECAR_CODE" "$SIDECAR_VNAME" "$SIDECAR_PATH" "$SIDECAR_SHA" "$SIDECAR_CERT"
 fi
 
-echo "[4/7] Running read-only target preflight on serial '$SERIAL'..."
+echo "[4/8] Running read-only target preflight on serial '$SERIAL'..."
 set +e
 DEVICES_OUT="$("$ADB_BIN" devices 2>&1)"
 DEVICES_RC=$?
@@ -446,35 +452,82 @@ verify_installed_version() {
 }
 
 if [[ "$INCLUDE_SIDECAR" -eq 1 ]]; then
-  echo "[5/7] Installing Sidecar catalog debug shell ($SIDECAR_PATH)..."
+  echo "[5/8] Installing Sidecar catalog debug shell ($SIDECAR_PATH)..."
   "$ADB_BIN" -s "$SERIAL" install "$SIDECAR_PATH"
   verify_installed_version "$SIDECAR_PKG" "$SIDECAR_CODE" "$SIDECAR_VNAME"
   "$ADB_BIN" -s "$SERIAL" shell monkey -p "$SIDECAR_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 else
-  echo "[5/7] Skipping Sidecar install (Pantry-only default; pass --include-sidecar to include Sidecar)."
+  echo "[5/8] Skipping Sidecar install (Pantry-only default; pass --include-sidecar to include Sidecar)."
 fi
 
-echo "[6/7] Installing Pantry Cards v10 (versionCode=$V0_CODE) cleanly onto fresh target..."
+echo "[6/8] Installing Pantry Cards v10 (versionCode=$V0_CODE) cleanly onto fresh target..."
 "$ADB_BIN" -s "$SERIAL" install "$V0_PATH"
 verify_installed_version "$EXPECTED_PKG" "$V0_CODE" "$V0_VNAME"
 "$ADB_BIN" -s "$SERIAL" shell am force-stop "$EXPECTED_PKG"
 "$ADB_BIN" -s "$SERIAL" shell monkey -p "$EXPECTED_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 echo "  Manual check (v10): Create two distinct cards, delete one, toggle sort order."
-read -r -p "  Press Enter after verifying v10 edits & deletion..."
+read -r -p "  Press Enter after verifying v10 edits & deletion..." || true
 
-echo "[7/7] Upgrading in-place v10 -> v11 -> v12 (no uninstall; adb install -r)..."
+echo "[7/8] Upgrading in-place v10 -> v11 -> v12 (no uninstall; adb install -r)..."
 verify_installed_version "$EXPECTED_PKG" "$V0_CODE" "$V0_VNAME"
 "$ADB_BIN" -s "$SERIAL" install -r "$V1_PATH"
 verify_installed_version "$EXPECTED_PKG" "$V1_CODE" "$V1_VNAME"
 "$ADB_BIN" -s "$SERIAL" shell am force-stop "$EXPECTED_PKG"
 "$ADB_BIN" -s "$SERIAL" shell monkey -p "$EXPECTED_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 echo "  Manual check (v11): Verify survivor & deletion, add an aisle note to survivor card."
-read -r -p "  Press Enter after saving v11 aisle note..."
+read -r -p "  Press Enter after saving v11 aisle note..." || true
 
 verify_installed_version "$EXPECTED_PKG" "$V1_CODE" "$V1_VNAME"
 "$ADB_BIN" -s "$SERIAL" install -r "$V2_PATH"
 verify_installed_version "$EXPECTED_PKG" "$V2_CODE" "$V2_VNAME"
 "$ADB_BIN" -s "$SERIAL" shell am force-stop "$EXPECTED_PKG"
 "$ADB_BIN" -s "$SERIAL" shell monkey -p "$EXPECTED_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
-echo "  Manual check (v12): Confirm restored alphabetical sort, preserved edits & aisle note, no resurrected deletion, and persistence across restart."
-echo "Rehearsal script complete."
+
+echo "Installation status: PASSED (Pantry Cards v10 -> v11 -> v12 installed cleanly)"
+echo "[8/8] Recording post-install v12 data verification (separate from installation status)..."
+echo "  Manual check (v12): Compare surviving fields, deletions, aisle note, and alphabetical sort order, make a new v12 edit, and verify across a cold restart."
+
+record_data_check() {
+  local prompt_text="$1"
+  local reply=""
+  if [[ "$SKIP_DATA_VERIFICATION" -eq 1 ]]; then
+    echo "PENDING"
+    return 0
+  fi
+  if ! read -r -p "  $prompt_text [yes/no/skip]: " reply; then
+    echo "PENDING"
+    return 0
+  fi
+  reply="$(printf '%s' "$reply" | tr '[:upper:]' '[:lower:]' | xargs)"
+  case "$reply" in
+    y|yes) echo "PASSED" ;;
+    n|no) echo "FAILED" ;;
+    ""|s|skip) echo "PENDING" ;;
+    *)
+      echo "PENDING"
+      ;;
+  esac
+}
+
+CHECK_EDIT_RESTART="$(record_data_check "Did a new v12 edit survive a cold restart?")"
+CHECK_AISLE_SORT="$(record_data_check "Did the v11 aisle note and expected alphabetical sorting persist?")"
+CHECK_DELETIONS_ABSENT="$(record_data_check "Did deleted cards stay absent without reseeding?")"
+
+if [[ "$CHECK_EDIT_RESTART" == "FAILED" || "$CHECK_AISLE_SORT" == "FAILED" || "$CHECK_DELETIONS_ABSENT" == "FAILED" ]]; then
+  DATA_VERIFICATION_STATUS="FAILED"
+elif [[ "$CHECK_EDIT_RESTART" == "PASSED" && "$CHECK_AISLE_SORT" == "PASSED" && "$CHECK_DELETIONS_ABSENT" == "PASSED" ]]; then
+  DATA_VERIFICATION_STATUS="PASSED"
+else
+  DATA_VERIFICATION_STATUS="PENDING"
+fi
+
+echo "  v12_new_edit_survived_restart=$CHECK_EDIT_RESTART"
+echo "  v12_aisle_note_and_sort_persisted=$CHECK_AISLE_SORT"
+echo "  v12_deleted_cards_stayed_absent=$CHECK_DELETIONS_ABSENT"
+echo "Data verification status: $DATA_VERIFICATION_STATUS"
+
+if [[ "$DATA_VERIFICATION_STATUS" == "FAILED" ]]; then
+  echo "REHEARSAL ABORT: Installation passed, but post-install v12 data verification FAILED." >&2
+  exit 38
+fi
+echo "Rehearsal script complete (installation=PASSED, data_verification=$DATA_VERIFICATION_STATUS)."

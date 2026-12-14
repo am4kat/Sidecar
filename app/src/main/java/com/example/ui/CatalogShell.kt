@@ -251,9 +251,15 @@ fun CatalogAppRoot(
                                         onSearchChange = viewModel::updateSearchQuery,
                                         onSelectApp = viewModel::selectApp,
                                         onStartTransfer = { viewModel.startTransfer(it) },
-                                        onCancelTransfer = viewModel::cancelTransfer,
-                                        onRetryTransfer = { viewModel.retryTransfer(it) },
-                                        onOpenInstallPrompt = viewModel::openInstallPrompt,
+                                        onCancelTransfer = { key, attemptId, generation ->
+                                            viewModel.cancelTransfer(key, attemptId, generation)
+                                        },
+                                        onRetryTransfer = { key, attemptId, generation ->
+                                            viewModel.retryTransfer(key, attemptId, generation)
+                                        },
+                                        onOpenInstallPrompt = { key, attemptId, generation ->
+                                            viewModel.openInstallPrompt(key, attemptId, generation)
+                                        },
                                         onOpenEnroll = { viewModel.selectTab(CatalogTab.ENROLL) },
                                         modifier = Modifier.width(380.dp),
                                     )
@@ -271,9 +277,15 @@ fun CatalogAppRoot(
                                         onBack = { viewModel.selectApp(null) },
                                         onToggleHelp = viewModel::toggleHelp,
                                         onStartTransfer = { viewModel.startTransfer(it) },
-                                        onCancelTransfer = viewModel::cancelTransfer,
-                                        onRetryTransfer = { viewModel.retryTransfer(it) },
-                                        onOpenInstallPrompt = viewModel::openInstallPrompt,
+                                        onCancelTransfer = { key, attemptId, generation ->
+                                            viewModel.cancelTransfer(key, attemptId, generation)
+                                        },
+                                        onRetryTransfer = { key, attemptId, generation ->
+                                            viewModel.retryTransfer(key, attemptId, generation)
+                                        },
+                                        onOpenInstallPrompt = { key, attemptId, generation ->
+                                            viewModel.openInstallPrompt(key, attemptId, generation)
+                                        },
                                         onOpenEnroll = { viewModel.selectTab(CatalogTab.ENROLL) },
                                         modifier = Modifier.weight(1f),
                                     )
@@ -291,9 +303,15 @@ fun CatalogAppRoot(
                                         onBack = { viewModel.selectApp(null) },
                                         onToggleHelp = viewModel::toggleHelp,
                                         onStartTransfer = { viewModel.startTransfer(it) },
-                                        onCancelTransfer = viewModel::cancelTransfer,
-                                        onRetryTransfer = { viewModel.retryTransfer(it) },
-                                        onOpenInstallPrompt = viewModel::openInstallPrompt,
+                                        onCancelTransfer = { key, attemptId, generation ->
+                                            viewModel.cancelTransfer(key, attemptId, generation)
+                                        },
+                                        onRetryTransfer = { key, attemptId, generation ->
+                                            viewModel.retryTransfer(key, attemptId, generation)
+                                        },
+                                        onOpenInstallPrompt = { key, attemptId, generation ->
+                                            viewModel.openInstallPrompt(key, attemptId, generation)
+                                        },
                                         onOpenEnroll = { viewModel.selectTab(CatalogTab.ENROLL) },
                                     )
                                 } else {
@@ -303,9 +321,15 @@ fun CatalogAppRoot(
                                         onSearchChange = viewModel::updateSearchQuery,
                                         onSelectApp = viewModel::selectApp,
                                         onStartTransfer = { viewModel.startTransfer(it) },
-                                        onCancelTransfer = viewModel::cancelTransfer,
-                                        onRetryTransfer = { viewModel.retryTransfer(it) },
-                                        onOpenInstallPrompt = viewModel::openInstallPrompt,
+                                        onCancelTransfer = { key, attemptId, generation ->
+                                            viewModel.cancelTransfer(key, attemptId, generation)
+                                        },
+                                        onRetryTransfer = { key, attemptId, generation ->
+                                            viewModel.retryTransfer(key, attemptId, generation)
+                                        },
+                                        onOpenInstallPrompt = { key, attemptId, generation ->
+                                            viewModel.openInstallPrompt(key, attemptId, generation)
+                                        },
                                         onOpenEnroll = { viewModel.selectTab(CatalogTab.ENROLL) },
                                     )
                                 }
@@ -326,9 +350,15 @@ fun CatalogAppRoot(
                         CatalogTab.TRANSFERS -> {
                             TransfersScreen(
                                 uiState = uiState,
-                                onCancelTransfer = viewModel::cancelTransfer,
-                                onRetryTransfer = { viewModel.retryTransfer(it) },
-                                onOpenInstallPrompt = viewModel::openInstallPrompt,
+                                onCancelTransfer = { key, attemptId, generation ->
+                                    viewModel.cancelTransfer(key, attemptId, generation)
+                                },
+                                onRetryTransfer = { key, attemptId, generation ->
+                                    viewModel.retryTransfer(key, attemptId, generation)
+                                },
+                                onOpenInstallPrompt = { key, attemptId, generation ->
+                                    viewModel.openInstallPrompt(key, attemptId, generation)
+                                },
                                 onOpenEnroll = { viewModel.selectTab(CatalogTab.ENROLL) },
                                 onInspectApp = { pkgId ->
                                     viewModel.selectApp(pkgId)

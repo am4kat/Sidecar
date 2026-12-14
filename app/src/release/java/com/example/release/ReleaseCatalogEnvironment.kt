@@ -147,7 +147,11 @@ class ReleaseCatalogEnvironment :
         expectedAttemptId: Long?,
         expectedGeneration: Long?,
     ): TransferJob? = null
-    override fun retryTransfer(key: TransferJobKey): TransferJob? = null
+    override fun retryTransfer(
+        key: TransferJobKey,
+        expectedAttemptId: Long?,
+        expectedGeneration: Long?,
+    ): TransferJob? = null
     override fun confirmSystemInstall(
         key: TransferJobKey,
         expectedAttemptId: Long,

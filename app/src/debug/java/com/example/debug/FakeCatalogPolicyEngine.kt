@@ -662,31 +662,73 @@ class FakeCatalogPolicyEngine :
         expectedGeneration: Long?,
     ): TransferJob? = synchronized(lock) {
         if (expectedGeneration != null && scenarioGeneration != expectedGeneration) {
-            appendLogLocked("Transfer", "Ignored stale cancel (gen #$expectedGeneration != active gen #$scenarioGeneration) for (${key.deviceId}, ${key.packageId}).")
+            appendLogLocked("Transfer", "Rejected stale cancel (gen #$expectedGeneration != active gen #$scenarioGeneration) for (${key.deviceId}, ${key.packageId}).")
+            publishLocked()
             return@synchronized null
         }
-        val current = transferJobs[key] ?: return@synchronized null
+        val current = transferJobs[key]
+        if (current == null) {
+            appendLogLocked("Transfer", "Rejected cancel (no job present) for (${key.deviceId}, ${key.packageId}).")
+            publishLocked()
+            return@synchronized null
+        }
         if (expectedAttemptId != null && current.attemptId != expectedAttemptId) {
-            appendLogLocked("Transfer", "Ignored stale cancel (attempt #$expectedAttemptId != active attempt #${current.attemptId}) for (${key.deviceId}, ${key.packageId}).")
+            appendLogLocked("Transfer", "Rejected stale cancel (attempt #$expectedAttemptId != active attempt #${current.attemptId}) for (${key.deviceId}, ${key.packageId}).")
+            publishLocked()
             return@synchronized null
         }
         if (expectedGeneration != null && current.scenarioGeneration != expectedGeneration) {
-            appendLogLocked("Transfer", "Ignored stale cancel (job gen #${current.scenarioGeneration} != expected #$expectedGeneration) for (${key.deviceId}, ${key.packageId}).")
+            appendLogLocked("Transfer", "Rejected stale cancel (job gen #${current.scenarioGeneration} != expected #$expectedGeneration) for (${key.deviceId}, ${key.packageId}).")
+            publishLocked()
             return@synchronized null
         }
-        if (current.isTerminal) return@synchronized current
+        if (current.isTerminal) {
+            appendLogLocked("Transfer", "Rejected cancel in ineligible terminal stage ${current.stage.name} (attempt #${current.attemptId}, gen #$scenarioGeneration) for (${key.deviceId}, ${key.packageId}).")
+            publishLocked()
+            return@synchronized null
+        }
         val cancelled = current.copy(
             stage = TransferStage.CANCELLED,
             failureStage = null,
             statusMessage = "Transfer cancelled by user. Any prior installed version remains intact.",
         )
         transferJobs[key] = cancelled
-        appendLogLocked("Transfer", "Cancelled job (${key.deviceId}, ${key.packageId}) attempt #${current.attemptId}.")
+        appendLogLocked("Transfer", "Cancelled job (${key.deviceId}, ${key.packageId}) attempt #${current.attemptId} (gen #$scenarioGeneration).")
         publishLocked()
         cancelled
     }
 
-    override fun retryTransfer(key: TransferJobKey): TransferJob? = synchronized(lock) {
+    override fun retryTransfer(
+        key: TransferJobKey,
+        expectedAttemptId: Long?,
+        expectedGeneration: Long?,
+    ): TransferJob? = synchronized(lock) {
+        if (expectedGeneration != null && scenarioGeneration != expectedGeneration) {
+            appendLogLocked("Transfer", "Rejected stale retry (gen #$expectedGeneration != active gen #$scenarioGeneration) for (${key.deviceId}, ${key.packageId}).")
+            publishLocked()
+            return@synchronized null
+        }
+        val current = transferJobs[key]
+        if (current == null) {
+            appendLogLocked("Transfer", "Rejected retry (no job present) for (${key.deviceId}, ${key.packageId}).")
+            publishLocked()
+            return@synchronized null
+        }
+        if (expectedAttemptId != null && current.attemptId != expectedAttemptId) {
+            appendLogLocked("Transfer", "Rejected stale retry (attempt #$expectedAttemptId != active attempt #${current.attemptId}) for (${key.deviceId}, ${key.packageId}).")
+            publishLocked()
+            return@synchronized null
+        }
+        if (expectedGeneration != null && current.scenarioGeneration != expectedGeneration) {
+            appendLogLocked("Transfer", "Rejected stale retry (job gen #${current.scenarioGeneration} != expected #$expectedGeneration) for (${key.deviceId}, ${key.packageId}).")
+            publishLocked()
+            return@synchronized null
+        }
+        if (current.stage != TransferStage.FAILED && current.stage != TransferStage.CANCELLED) {
+            appendLogLocked("Transfer", "Rejected retry in ineligible stage ${current.stage.name} (attempt #${current.attemptId}, gen #$scenarioGeneration) for (${key.deviceId}, ${key.packageId}).")
+            publishLocked()
+            return@synchronized null
+        }
         transferJobs.remove(key)
         startOrResumeTransfer(key.deviceId, key.packageId)
     }

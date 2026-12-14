@@ -152,4 +152,56 @@ class CatalogRefinementRegressionTest {
 
         composeTestRule.onNodeWithText("Select an authorized app").assertIsDisplayed()
     }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w390dp-h844dp")
+    fun `simulated install prompt survives activity recreation and completes without duplication`() {
+        composeTestRule.waitForIdle()
+        val pkg = "org.sidecar.home.pantrycards"
+
+        // Trigger transfer and advance to Simulated System Installer prompt
+        composeTestRule.onNodeWithTag("catalog_browse_lazy_column")
+            .performScrollToNode(hasTestTag("action_update_$pkg"))
+        composeTestRule.onNodeWithTag("action_update_$pkg").performClick()
+        repeat(6) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            composeTestRule.waitForIdle()
+        }
+        composeTestRule.onNodeWithText("Simulated System Installer").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("install_prompt_device_publisher_summary")
+            .assertIsDisplayed()
+            .assertTextContains("Target device: Rowan · Phone", substring = true)
+
+        // Recreate Activity (simulating rotation / config change while prompt is displayed)
+        composeTestRule.activityRule.scenario.recreate()
+        composeTestRule.waitForIdle()
+
+        // Same prompt remains owned and displayed after recreation
+        composeTestRule.onNodeWithText("Simulated System Installer").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("install_prompt_device_publisher_summary")
+            .assertIsDisplayed()
+            .assertTextContains("Target device: Rowan · Phone", substring = true)
+            .assertTextContains("Publisher: Sidecar Kitchen Press", substring = true)
+
+        // Confirm once -> prompt closes, app upgrades to v12 cleanly once, no duplicate prompt
+        composeTestRule.onNodeWithTag("simulated_installer_confirm").performClick()
+        repeat(4) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            composeTestRule.waitForIdle()
+        }
+        assertTrue(
+            composeTestRule.onAllNodesWithText("Simulated System Installer")
+                .fetchSemanticsNodes()
+                .isEmpty()
+        )
+        composeTestRule.onNodeWithTag("catalog_browse_lazy_column")
+            .performScrollToNode(hasTestTag("app_card_$pkg"))
+        composeTestRule.onNodeWithTag("app_card_$pkg")
+            .assertIsDisplayed()
+            .assertTextContains("Installed v12", substring = true)
+        composeTestRule.onNodeWithTag("nav_tab_transfers").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("INSTALLED").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Pantry Cards (1.2.12)").assertIsDisplayed()
+    }
 }

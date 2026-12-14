@@ -452,9 +452,9 @@ private fun GateStepRow(
 @Composable
 fun TransfersScreen(
     uiState: CatalogUiState,
-    onCancelTransfer: (TransferJobKey) -> Unit,
-    onRetryTransfer: (TransferJobKey) -> Unit,
-    onOpenInstallPrompt: (TransferJobKey) -> Unit,
+    onCancelTransfer: (TransferJobKey, Long, Long) -> Unit,
+    onRetryTransfer: (TransferJobKey, Long, Long) -> Unit,
+    onOpenInstallPrompt: (TransferJobKey, Long, Long) -> Unit,
     onOpenEnroll: () -> Unit = {},
     onInspectApp: (String) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -524,14 +524,16 @@ fun TransfersScreen(
                             style = MonoCodeStyle,
                             color = MaterialTheme.colorScheme.secondary,
                         )
-                        TransferProgressInline(
-                            job = job,
-                            onCancel = { onCancelTransfer(job.key) },
-                            onRetry = { onRetryTransfer(job.key) },
-                            onConfirmInstall = { onOpenInstallPrompt(job.key) },
-                            onOpenEnroll = onOpenEnroll,
-                            onInspectApp = { onInspectApp(job.key.packageId) },
-                        )
+                        androidx.compose.runtime.key(job.key, job.attemptId, job.scenarioGeneration) {
+                            TransferProgressInline(
+                                job = job,
+                                onCancel = { onCancelTransfer(job.key, job.attemptId, job.scenarioGeneration) },
+                                onRetry = { onRetryTransfer(job.key, job.attemptId, job.scenarioGeneration) },
+                                onConfirmInstall = { onOpenInstallPrompt(job.key, job.attemptId, job.scenarioGeneration) },
+                                onOpenEnroll = onOpenEnroll,
+                                onInspectApp = { onInspectApp(job.key.packageId) },
+                            )
+                        }
                     }
                 }
             }

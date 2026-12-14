@@ -74,9 +74,9 @@ fun CatalogBrowsePane(
     onSearchChange: (String) -> Unit,
     onSelectApp: (String) -> Unit,
     onStartTransfer: (String) -> Unit,
-    onCancelTransfer: (TransferJobKey) -> Unit,
-    onRetryTransfer: (TransferJobKey) -> Unit,
-    onOpenInstallPrompt: (TransferJobKey) -> Unit,
+    onCancelTransfer: (TransferJobKey, Long, Long) -> Unit,
+    onRetryTransfer: (TransferJobKey, Long, Long) -> Unit,
+    onOpenInstallPrompt: (TransferJobKey, Long, Long) -> Unit,
     onOpenEnroll: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -182,9 +182,9 @@ fun CatalogBrowsePane(
                         isOffline = activeDevice?.isOffline == true,
                         onSelect = { onSelectApp(app.packageId) },
                         onStartTransfer = { onStartTransfer(app.packageId) },
-                        onCancelTransfer = { job?.let { onCancelTransfer(it.key) } },
-                        onRetryTransfer = { job?.let { onRetryTransfer(it.key) } },
-                        onOpenInstallPrompt = { job?.let { onOpenInstallPrompt(it.key) } },
+                        onCancelTransfer = onCancelTransfer,
+                        onRetryTransfer = onRetryTransfer,
+                        onOpenInstallPrompt = onOpenInstallPrompt,
                         onOpenEnroll = onOpenEnroll,
                     )
                 }
@@ -209,9 +209,9 @@ fun CatalogBrowsePane(
                         isOffline = activeDevice?.isOffline == true,
                         onSelect = { onSelectApp(app.packageId) },
                         onStartTransfer = { onStartTransfer(app.packageId) },
-                        onCancelTransfer = { job?.let { onCancelTransfer(it.key) } },
-                        onRetryTransfer = { job?.let { onRetryTransfer(it.key) } },
-                        onOpenInstallPrompt = { job?.let { onOpenInstallPrompt(it.key) } },
+                        onCancelTransfer = onCancelTransfer,
+                        onRetryTransfer = onRetryTransfer,
+                        onOpenInstallPrompt = onOpenInstallPrompt,
                         onOpenEnroll = onOpenEnroll,
                     )
                 }
@@ -258,9 +258,9 @@ private fun CatalogAppRowCard(
     isOffline: Boolean,
     onSelect: () -> Unit,
     onStartTransfer: () -> Unit,
-    onCancelTransfer: () -> Unit,
-    onRetryTransfer: () -> Unit,
-    onOpenInstallPrompt: () -> Unit,
+    onCancelTransfer: (TransferJobKey, Long, Long) -> Unit,
+    onRetryTransfer: (TransferJobKey, Long, Long) -> Unit,
+    onOpenInstallPrompt: (TransferJobKey, Long, Long) -> Unit,
     onOpenEnroll: () -> Unit,
 ) {
     val border = if (isSelected) {
@@ -344,14 +344,16 @@ private fun CatalogAppRowCard(
             }
 
             if (job != null && job.stage != TransferStage.INSTALLED) {
-                TransferProgressInline(
-                    job = job,
-                    onCancel = onCancelTransfer,
-                    onRetry = onRetryTransfer,
-                    onConfirmInstall = onOpenInstallPrompt,
-                    onOpenEnroll = onOpenEnroll,
-                    onInspectApp = onSelect,
-                )
+                androidx.compose.runtime.key(job.key, job.attemptId, job.scenarioGeneration) {
+                    TransferProgressInline(
+                        job = job,
+                        onCancel = { onCancelTransfer(job.key, job.attemptId, job.scenarioGeneration) },
+                        onRetry = { onRetryTransfer(job.key, job.attemptId, job.scenarioGeneration) },
+                        onConfirmInstall = { onOpenInstallPrompt(job.key, job.attemptId, job.scenarioGeneration) },
+                        onOpenEnroll = onOpenEnroll,
+                        onInspectApp = onSelect,
+                    )
+                }
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -471,7 +473,9 @@ fun TransferProgressInline(
                 TransferStage.DOWNLOADING, TransferStage.AUTHORIZING, TransferStage.VERIFYING -> {
                     OutlinedButton(
                         onClick = onCancel,
-                        modifier = Modifier.minimumInteractiveComponentSize(),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("cancel_transfer_${job.key.packageId}"),
                     ) {
                         Text("Cancel")
                     }
@@ -487,7 +491,9 @@ fun TransferProgressInline(
                     }
                     OutlinedButton(
                         onClick = onCancel,
-                        modifier = Modifier.minimumInteractiveComponentSize(),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("cancel_transfer_${job.key.packageId}"),
                     ) {
                         Text("Cancel")
                     }
@@ -544,9 +550,9 @@ fun AppDetailPane(
     onBack: () -> Unit,
     onToggleHelp: () -> Unit,
     onStartTransfer: (String) -> Unit,
-    onCancelTransfer: (TransferJobKey) -> Unit,
-    onRetryTransfer: (TransferJobKey) -> Unit,
-    onOpenInstallPrompt: (TransferJobKey) -> Unit,
+    onCancelTransfer: (TransferJobKey, Long, Long) -> Unit,
+    onRetryTransfer: (TransferJobKey, Long, Long) -> Unit,
+    onOpenInstallPrompt: (TransferJobKey, Long, Long) -> Unit,
     onOpenEnroll: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -640,13 +646,15 @@ fun AppDetailPane(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    TransferProgressInline(
-                        job = job,
-                        onCancel = { onCancelTransfer(job.key) },
-                        onRetry = { onRetryTransfer(job.key) },
-                        onConfirmInstall = { onOpenInstallPrompt(job.key) },
-                        onOpenEnroll = onOpenEnroll,
-                    )
+                    androidx.compose.runtime.key(job.key, job.attemptId, job.scenarioGeneration) {
+                        TransferProgressInline(
+                            job = job,
+                            onCancel = { onCancelTransfer(job.key, job.attemptId, job.scenarioGeneration) },
+                            onRetry = { onRetryTransfer(job.key, job.attemptId, job.scenarioGeneration) },
+                            onConfirmInstall = { onOpenInstallPrompt(job.key, job.attemptId, job.scenarioGeneration) },
+                            onOpenEnroll = onOpenEnroll,
+                        )
+                    }
                 }
             }
         } else {

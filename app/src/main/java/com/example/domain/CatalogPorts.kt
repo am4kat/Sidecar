@@ -72,7 +72,11 @@ interface ArtifactRetrievalService {
         expectedAttemptId: Long? = null,
         expectedGeneration: Long? = null,
     ): TransferJob?
-    fun retryTransfer(key: TransferJobKey): TransferJob?
+    fun retryTransfer(
+        key: TransferJobKey,
+        expectedAttemptId: Long? = null,
+        expectedGeneration: Long? = null,
+    ): TransferJob?
 }
 
 /**

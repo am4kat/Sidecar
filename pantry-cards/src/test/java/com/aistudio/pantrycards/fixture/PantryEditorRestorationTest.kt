@@ -2,16 +2,26 @@ package com.aistudio.pantrycards.fixture
 
 import android.content.Context
 import android.os.Bundle
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isFocusable
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.aistudio.pantrycards.fixture.data.AtomicPantryStore
@@ -205,5 +215,79 @@ class PantryEditorRestorationTest {
         assertEquals("3 jars", card1.quantity)
         assertEquals("Aisle 4 top shelf", card1.aisleNote)
         c2.pause().stop().destroy()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h360dp", fontScale = 2.0f)
+    fun `ime viewport 360x360dp at 200 percent font scale keeps fields focus scrolling talkback and 48dp save cancel reachable`() {
+        ActivityScenario.launch(PantryMainActivity::class.java).use {
+            composeRule.waitForIdle()
+
+            // Verify TopBar & list TalkBack labels and >=48dp touch targets
+            composeRule.onNodeWithContentDescription("Toggle sort order")
+                .assertHeightIsAtLeast(48.dp)
+                .assertWidthIsAtLeast(48.dp)
+                .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription))
+            composeRule.onNodeWithContentDescription("Add pantry card")
+                .assertHeightIsAtLeast(48.dp)
+                .assertWidthIsAtLeast(48.dp)
+            composeRule.onNodeWithContentDescription("Edit Rolled Oats")
+                .performScrollTo()
+                .assertHeightIsAtLeast(48.dp)
+                .assertWidthIsAtLeast(48.dp)
+            composeRule.onNodeWithContentDescription("Delete Rolled Oats")
+                .performScrollTo()
+                .assertHeightIsAtLeast(48.dp)
+                .assertWidthIsAtLeast(48.dp)
+
+            // Open editor and test Cancel flow with keyboard-open viewport + 200% font scale
+            composeRule.onNodeWithTag("pantry_add_fab").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("pantry_editor_dialog")
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Add pantry card"))
+            composeRule.onNodeWithText("Add pantry card")
+                .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+            composeRule.onNodeWithTag("editor_title_input").performScrollTo().assert(isFocusable())
+            composeRule.onNodeWithTag("editor_title_input").performTextInput("Miso Paste")
+            composeRule.onNodeWithTag("editor_title_input").assertIsFocused()
+
+            composeRule.onNodeWithTag("editor_cancel_button")
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .assertWidthIsAtLeast(48.dp)
+                .performClick()
+            composeRule.waitForIdle()
+            assertTrue(composeRule.onAllNodesWithTag("pantry_editor_dialog").fetchSemanticsNodes().isEmpty())
+
+            // Reopen, exercise every variant field + scrolling + Save >=48dp + cold restart persistence
+            composeRule.onNodeWithTag("pantry_add_fab").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("editor_title_input").performScrollTo().performTextInput("Red Lentils")
+            composeRule.onNodeWithTag("editor_quantity_input").performScrollTo().performTextInput("2 bags")
+            composeRule.onNodeWithTag("editor_category_input").performScrollTo().performTextClearance()
+            composeRule.onNodeWithTag("editor_category_input").performScrollTo().performTextInput("Legumes")
+            if (BuildConfig.VARIANT_CODE == 11) {
+                composeRule.onNodeWithTag("editor_aisle_note_input").performScrollTo().assert(isFocusable())
+                composeRule.onNodeWithTag("editor_aisle_note_input").performScrollTo().performTextInput("Lower pantry bin")
+            }
+
+            composeRule.onNodeWithTag("editor_save_button")
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .assertWidthIsAtLeast(48.dp)
+                .performClick()
+            composeRule.waitForIdle()
+        }
+
+        val saved = (AtomicPantryStore(filesDir).loadOrInitialize() as StoreLoadResult.Ready).data
+        assertTrue(saved.cards.none { it.title == "Miso Paste" })
+        val lentils = saved.cards.first { it.title == "Red Lentils" }
+        assertEquals("2 bags", lentils.quantity)
+        assertEquals("Legumes", lentils.category)
+        if (BuildConfig.VARIANT_CODE == 11) {
+            assertEquals("Lower pantry bin", lentils.aisleNote)
+        }
     }
 }
