@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -47,19 +48,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.domain.CatalogEnvironment
 import com.example.domain.CatalogPolicySnapshot
 import com.example.domain.FaultType
 import com.example.domain.RedemptionResult
+import com.example.sidecar.fixtures.OfflineAssetFixtureSource
+import com.example.sidecar.ui.ReviewerViewModel
+import com.example.sidecar.ui.SidecarReviewerScreen
 import com.example.ui.theme.MonoCodeStyle
 
 @Composable
@@ -132,6 +140,7 @@ fun DebugRehearsalDrawer(
     content: @Composable () -> Unit,
 ) {
     var pendingResetKind by remember { mutableStateOf<String?>(null) }
+    var showEvidenceReviewer by rememberSaveable { mutableStateOf(false) }
     val rehearsal = environment.rehearsal
 
     if (pendingResetKind != null && rehearsal != null) {
@@ -449,6 +458,27 @@ fun DebugRehearsalDrawer(
                     }
 
                     HorizontalDivider()
+                    Text("Offline Evidence Reviewer QA", style = MaterialTheme.typography.titleSmall)
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            showEvidenceReviewer = true
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("open_evidence_reviewer_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.VerifiedUser,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        Text("Open Evidence Reviewer")
+                    }
+
+                    HorizontalDivider()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -474,6 +504,42 @@ fun DebugRehearsalDrawer(
                     }
                     Spacer(Modifier.size(8.dp))
                 }
+            }
+        }
+
+        if (showEvidenceReviewer) {
+            val context = LocalContext.current
+            val reviewerViewModel: ReviewerViewModel = viewModel(
+                factory = remember(context) {
+                    ReviewerViewModel.factory(
+                        fixtureSourceOverride = OfflineAssetFixtureSource(context.applicationContext),
+                    )
+                },
+            )
+            val reviewerState by reviewerViewModel.uiState.collectAsStateWithLifecycle()
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("evidence_reviewer_overlay"),
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                SidecarReviewerScreen(
+                    uiState = reviewerState,
+                    onSelectInputMode = reviewerViewModel::selectInputMode,
+                    onSelectPreset = reviewerViewModel::selectPreset,
+                    onUpdateExternalPlan = reviewerViewModel::updateExternalPlan,
+                    onUpdateExternalReceipts = reviewerViewModel::updateExternalReceipts,
+                    onUpdateExternalStageArtifact = reviewerViewModel::updateExternalStageArtifact,
+                    onApplyExternalPaths = reviewerViewModel::applyExternalPaths,
+                    onToggleArtifacts = reviewerViewModel::setCheckArtifacts,
+                    onSelectStage = reviewerViewModel::selectStage,
+                    onOpenEditor = reviewerViewModel::setEditorOpen,
+                    onAsOfChange = reviewerViewModel::updateAsOf,
+                    onReceiptsChange = reviewerViewModel::updateCustomReceipts,
+                    onSimulateInterrupted = reviewerViewModel::simulateInterruptedReceipts,
+                    onRestoreReceipts = reviewerViewModel::restoreScenarioReceipts,
+                    onExitReviewer = { showEvidenceReviewer = false },
+                )
             }
         }
     }

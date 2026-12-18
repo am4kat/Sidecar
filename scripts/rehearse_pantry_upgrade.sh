@@ -7,10 +7,14 @@ set -euo pipefail
 # - Defaults to Pantry Cards only (`--include-sidecar` opts in Sidecar to all preflight & install steps).
 # - Verifies package, version, SHA-256, signature, and certificate against an expected manifest.
 # - Separates package query errors / unreadable output from empty results.
-# - Rechecks installed versionCode & versionName at every upgrade step.
+# - Rechecks installed package, versionCode, versionName, and APK signing certificate SHA-256
+#   after installation and before every upgrade step (covering Sidecar when included).
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
+
+WORK_TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_TMP_DIR"' EXIT
 
 # Ignore any inherited target selection from caller environment.
 unset ANDROID_SERIAL || true
@@ -423,38 +427,161 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   exit 0
 fi
 
-verify_installed_version() {
+verify_installed_identity() {
   local pkg="$1"
   local expected_code="$2"
   local expected_vname="$3"
-  local dump_out dump_rc actual_code actual_vname
+  local expected_cert="$4"
+  local dump_out dump_rc path_out path_rc pull_out pull_rc sig_out sig_rc badging_out badging_rc
 
   set +e
   dump_out="$("$ADB_BIN" -s "$SERIAL" shell dumpsys package "$pkg" 2>&1)"
   dump_rc=$?
   set -e
 
-  if [[ "$dump_rc" -ne 0 ]]; then
-    echo "UPGRADE ABORT: dumpsys package query failed for '$pkg' on '$SERIAL' (rc=$dump_rc)." >&2
+  if [[ "$dump_rc" -ne 0 || -z "${dump_out//[[:space:]]/}" ]]; then
+    echo "UPGRADE ABORT: dumpsys package query failed or returned empty for '$pkg' on '$SERIAL' (rc=$dump_rc)." >&2
     exit 37
   fi
 
-  actual_code="$(printf '%s\n' "$dump_out" | tr -d '\r' | sed -n 's/.*versionCode=\([0-9][0-9]*\).*/\1/p' | head -n1)"
-  actual_vname="$(printf '%s\n' "$dump_out" | tr -d '\r' | sed -n 's/.*versionName=\([^[:space:]]*\).*/\1/p' | head -n1)"
+  local dump_err
+  set +e
+  dump_err="$(printf '%s\n' "$dump_out" | "$PYTHON_BIN" -c '
+import re, sys
 
-  if [[ "$actual_code" != "$expected_code" || "$actual_vname" != "$expected_vname" ]]; then
-    echo "UPGRADE ABORT: Installed version mismatch for '$pkg' on '$SERIAL'." >&2
-    echo "  Expected: versionCode=$expected_code versionName=$expected_vname" >&2
-    echo "  Actual:   versionCode=${actual_code:-<none>} versionName=${actual_vname:-<none>}" >&2
+pkg, exp_code, exp_vname = sys.argv[1], sys.argv[2], sys.argv[3]
+lines = [line.rstrip("\r") for line in sys.stdin]
+joined = "\n".join(lines).strip()
+if not joined:
+    print("UPGRADE ABORT: Empty dumpsys output.")
+    sys.exit(37)
+if "Unable to find package" in joined or "Failure calling service" in joined:
+    print(f"UPGRADE ABORT: Package \x27{pkg}\x27 unavailable in dumpsys output.")
+    sys.exit(37)
+
+pkg_headers = []
+for line in lines:
+    m = re.match(r"^\s*Package \[([^\]]+)\]", line)
+    if m:
+        pkg_headers.append(m.group(1))
+if len(pkg_headers) != 1 or pkg_headers[0] != pkg:
+    print(f"UPGRADE ABORT: Missing or ambiguous Package header for \x27{pkg}\x27 (headers={pkg_headers}).")
+    sys.exit(37)
+
+codes = re.findall(r"\bversionCode=([0-9]+)\b", joined)
+vnames = re.findall(r"\bversionName=([^\s]+)", joined)
+if len(codes) != 1 or len(vnames) != 1:
+    print(f"UPGRADE ABORT: Missing or ambiguous version fields for \x27{pkg}\x27 (codes={codes}, vnames={vnames}).")
+    sys.exit(37)
+if codes[0] != exp_code or vnames[0] != exp_vname:
+    print(f"UPGRADE ABORT: Installed version mismatch for \x27{pkg}\x27: expected={exp_code}/{exp_vname}, actual={codes[0]}/{vnames[0]}.")
+    sys.exit(37)
+' "$pkg" "$expected_code" "$expected_vname")"
+  local parse_rc=$?
+  set -e
+  if [[ "$parse_rc" -ne 0 ]]; then
+    printf '%s\n' "$dump_err" >&2
     exit 37
   fi
-  echo "  CONFIRMED ON DEVICE: $pkg versionCode=$actual_code versionName=$actual_vname"
+
+  set +e
+  path_out="$("$ADB_BIN" -s "$SERIAL" shell pm path "$pkg" 2>&1)"
+  path_rc=$?
+  set -e
+  if [[ "$path_rc" -ne 0 ]]; then
+    echo "UPGRADE ABORT: pm path query failed for '$pkg' on '$SERIAL' (rc=$path_rc): $path_out" >&2
+    exit 37
+  fi
+
+  local device_apk_path
+  set +e
+  device_apk_path="$(printf '%s\n' "$path_out" | "$PYTHON_BIN" -c '
+import re, sys
+
+pkg = sys.argv[1]
+lines = [line.rstrip("\r").strip() for line in sys.stdin if line.rstrip("\r").strip()]
+if not lines:
+    sys.stderr.write(f"UPGRADE ABORT: Installed APK path unavailable for \x27{pkg}\x27 (empty pm path output).\n")
+    sys.exit(37)
+if len(lines) != 1:
+    sys.stderr.write(f"UPGRADE ABORT: Ambiguous installed APK paths for \x27{pkg}\x27: {lines}\n")
+    sys.exit(37)
+m = re.match(r"^package:(/.+\.apk)$", lines[0])
+if not m:
+    sys.stderr.write(f"UPGRADE ABORT: Unreadable pm path response for \x27{pkg}\x27: {lines[0]}\n")
+    sys.exit(37)
+print(m.group(1))
+' "$pkg")"
+  local path_parse_rc=$?
+  set -e
+  if [[ "$path_parse_rc" -ne 0 || -z "$device_apk_path" ]]; then
+    exit 37
+  fi
+
+  local pulled_apk="$WORK_TMP_DIR/pulled_${pkg}.apk"
+  rm -f "$pulled_apk"
+  set +e
+  pull_out="$("$ADB_BIN" -s "$SERIAL" pull "$device_apk_path" "$pulled_apk" 2>&1)"
+  pull_rc=$?
+  set -e
+  if [[ "$pull_rc" -ne 0 || ! -s "$pulled_apk" ]]; then
+    echo "UPGRADE ABORT: Failed to pull installed APK '$device_apk_path' for '$pkg' (rc=$pull_rc): $pull_out" >&2
+    rm -f "$pulled_apk"
+    exit 37
+  fi
+
+  set +e
+  sig_out="$("$APKSIGNER_BIN" verify --print-certs "$pulled_apk" 2>&1)"
+  sig_rc=$?
+  set -e
+  if [[ "$sig_rc" -ne 0 ]]; then
+    echo "UPGRADE ABORT: On-device APK signature verification failed for '$pkg': $sig_out" >&2
+    rm -f "$pulled_apk"
+    exit 37
+  fi
+
+  local certs actual_cert
+  certs="$(printf '%s\n' "$sig_out" | sed -n 's/.*Signer #[0-9][0-9]* certificate SHA-256 digest: \([0-9a-fA-F]\{64\}\).*/\1/p' | tr '[:upper:]' '[:lower:]')"
+  local cert_count
+  cert_count="$(printf '%s\n' "$certs" | sed '/^$/d' | wc -l | tr -d ' ')"
+  actual_cert="$(printf '%s\n' "$certs" | head -n1)"
+  if [[ "$cert_count" -ne 1 || "$actual_cert" != "$expected_cert" ]]; then
+    echo "UPGRADE ABORT: Installed signing certificate mismatch or ambiguity for '$pkg' on '$SERIAL'." >&2
+    echo "  Expected cert SHA-256: $expected_cert" >&2
+    echo "  Actual cert count=$cert_count first=${actual_cert:-<none>}" >&2
+    rm -f "$pulled_apk"
+    exit 37
+  fi
+
+  set +e
+  badging_out="$("$AAPT2_BIN" dump badging "$pulled_apk" 2>&1)"
+  badging_rc=$?
+  set -e
+  rm -f "$pulled_apk"
+  if [[ "$badging_rc" -ne 0 ]]; then
+    echo "UPGRADE ABORT: aapt2 inspection of pulled APK failed for '$pkg' (rc=$badging_rc)." >&2
+    exit 37
+  fi
+
+  local pkg_line actual_pkg actual_code actual_vname
+  pkg_line="$(printf '%s\n' "$badging_out" | head -n1)"
+  actual_pkg="$(printf '%s\n' "$pkg_line" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+  actual_code="$(printf '%s\n' "$pkg_line" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
+  actual_vname="$(printf '%s\n' "$pkg_line" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+  if [[ "$actual_pkg" != "$pkg" || "$actual_code" != "$expected_code" || "$actual_vname" != "$expected_vname" ]]; then
+    echo "UPGRADE ABORT: Pulled APK package/version mismatch for '$pkg'." >&2
+    echo "  Expected: pkg=$pkg code=$expected_code vname=$expected_vname" >&2
+    echo "  Actual:   pkg=$actual_pkg code=$actual_code vname=$actual_vname" >&2
+    exit 37
+  fi
+
+  echo "  CONFIRMED ON DEVICE: $pkg versionCode=$actual_code versionName=$actual_vname cert=$actual_cert"
 }
 
 if [[ "$INCLUDE_SIDECAR" -eq 1 ]]; then
   echo "[5/8] Installing Sidecar catalog debug shell ($SIDECAR_PATH)..."
   "$ADB_BIN" -s "$SERIAL" install "$SIDECAR_PATH"
-  verify_installed_version "$SIDECAR_PKG" "$SIDECAR_CODE" "$SIDECAR_VNAME"
+  verify_installed_identity "$SIDECAR_PKG" "$SIDECAR_CODE" "$SIDECAR_VNAME" "$SIDECAR_CERT"
   "$ADB_BIN" -s "$SERIAL" shell monkey -p "$SIDECAR_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 else
   echo "[5/8] Skipping Sidecar install (Pantry-only default; pass --include-sidecar to include Sidecar)."
@@ -462,24 +589,27 @@ fi
 
 echo "[6/8] Installing Pantry Cards v10 (versionCode=$V0_CODE) cleanly onto fresh target..."
 "$ADB_BIN" -s "$SERIAL" install "$V0_PATH"
-verify_installed_version "$EXPECTED_PKG" "$V0_CODE" "$V0_VNAME"
+verify_installed_identity "$EXPECTED_PKG" "$V0_CODE" "$V0_VNAME" "$EXPECTED_CERT"
 "$ADB_BIN" -s "$SERIAL" shell am force-stop "$EXPECTED_PKG"
 "$ADB_BIN" -s "$SERIAL" shell monkey -p "$EXPECTED_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 echo "  Manual check (v10): Create two distinct cards, delete one, toggle sort order."
 read -r -p "  Press Enter after verifying v10 edits & deletion..." || true
 
 echo "[7/8] Upgrading in-place v10 -> v11 -> v12 (no uninstall; adb install -r)..."
-verify_installed_version "$EXPECTED_PKG" "$V0_CODE" "$V0_VNAME"
+verify_installed_identity "$EXPECTED_PKG" "$V0_CODE" "$V0_VNAME" "$EXPECTED_CERT"
 "$ADB_BIN" -s "$SERIAL" install -r "$V1_PATH"
-verify_installed_version "$EXPECTED_PKG" "$V1_CODE" "$V1_VNAME"
+verify_installed_identity "$EXPECTED_PKG" "$V1_CODE" "$V1_VNAME" "$EXPECTED_CERT"
 "$ADB_BIN" -s "$SERIAL" shell am force-stop "$EXPECTED_PKG"
 "$ADB_BIN" -s "$SERIAL" shell monkey -p "$EXPECTED_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 echo "  Manual check (v11): Verify survivor & deletion, add an aisle note to survivor card."
 read -r -p "  Press Enter after saving v11 aisle note..." || true
 
-verify_installed_version "$EXPECTED_PKG" "$V1_CODE" "$V1_VNAME"
+verify_installed_identity "$EXPECTED_PKG" "$V1_CODE" "$V1_VNAME" "$EXPECTED_CERT"
 "$ADB_BIN" -s "$SERIAL" install -r "$V2_PATH"
-verify_installed_version "$EXPECTED_PKG" "$V2_CODE" "$V2_VNAME"
+verify_installed_identity "$EXPECTED_PKG" "$V2_CODE" "$V2_VNAME" "$EXPECTED_CERT"
+if [[ "$INCLUDE_SIDECAR" -eq 1 ]]; then
+  verify_installed_identity "$SIDECAR_PKG" "$SIDECAR_CODE" "$SIDECAR_VNAME" "$SIDECAR_CERT"
+fi
 "$ADB_BIN" -s "$SERIAL" shell am force-stop "$EXPECTED_PKG"
 "$ADB_BIN" -s "$SERIAL" shell monkey -p "$EXPECTED_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
 

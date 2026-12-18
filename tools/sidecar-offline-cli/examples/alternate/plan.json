@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "synthetic": true,
+  "run": "meadow-02",
+  "package": "invalid.example.meadow",
+  "signer_sha256": "1e4e40b750d0157af606d6e87569cb81f4160b389f241e422bfc079705125830",
+  "max_age_seconds": 1800,
+  "expected": [
+    {
+      "stage": "baseline",
+      "revision": "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111",
+      "version_code": 200,
+      "bytes": 14,
+      "sha256": "01c5bc7e03d58460c13aeff6a5e6129b862f20574443846cba7db2065a8b9bce",
+      "state_sha256": "a6637c45d4728c21f3b70dd6ab0b63a17e7266d8512fc2bda0530256a1824ef9"
+    },
+    {
+      "stage": "update",
+      "revision": "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222",
+      "version_code": 205,
+      "bytes": 13,
+      "sha256": "d0ac5d6a3c8872399dfca03d2e910f103ab02fbead74aa90ce2b162dee2017a4",
+      "state_sha256": "a6637c45d4728c21f3b70dd6ab0b63a17e7266d8512fc2bda0530256a1824ef9"
+    },
+    {
+      "stage": "rescue",
+      "revision": "cccc3333cccc3333cccc3333cccc3333cccc3333",
+      "version_code": 210,
+      "bytes": 16,
+      "sha256": "e4ef95e1d0e5113b9cdc80f61280cb8469211c370eab5fcb435e9dcb44a7cd3f",
+      "state_sha256": "58b2ca181006610585b1070de95dd39dabc2dca98bf36cbe875e5ffe4d1cfa43"
+    }
+  ]
+}

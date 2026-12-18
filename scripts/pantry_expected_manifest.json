@@ -6,7 +6,7 @@
     "versionCode": 1,
     "versionName": "1.0.0",
     "apkPath": "app/build/outputs/apk/debug/app-debug.apk",
-    "sha256": "401e8574e6f06da8ef0fcb2eefe05bcd94ee666cbe9e2af63f2beedf3c0f9c6d",
+    "sha256": "e124885da5aefc470d09980a50e4b9ad0af925a43a696feb0c5af96464f7fd3d",
     "expectedCertSha256": "aa83b3c86b1b4ad9161ee0cc70002f472f30e41ce142eca7331a7d07b187b8d4"
   },
   "variants": [
@@ -15,21 +15,21 @@
       "versionCode": 10,
       "versionName": "1.0.10",
       "apkPath": "pantry-cards/build/outputs/apk/v10/debug/pantry-cards-v10-debug.apk",
-      "sha256": "61810a44eb8b71f55b2c567a7126854ee212d90bcfca532dcfc267195966f57b"
+      "sha256": "8cb75196de19df885df511fa9daa1a7d13a4e6ff9888d966399c793c4130c7d4"
     },
     {
       "name": "v11",
       "versionCode": 11,
       "versionName": "1.1.11",
       "apkPath": "pantry-cards/build/outputs/apk/v11/debug/pantry-cards-v11-debug.apk",
-      "sha256": "26096ac3ad9ada7259565ba0d202e8991291a236f81e0f9f272bcbfc6a927011"
+      "sha256": "2d3622aa920b1a9eeb79cd3c158442cee5c401ae862cc78c770ec3c9e6bb42f1"
     },
     {
       "name": "v12",
       "versionCode": 12,
       "versionName": "1.2.12-rescue",
       "apkPath": "pantry-cards/build/outputs/apk/v12/debug/pantry-cards-v12-debug.apk",
-      "sha256": "f1d2438a08b7e21236b71e0f4b65d7f3368827d2697b61140aff8c6e42958e87"
+      "sha256": "36f6f6b6d969354375afdd8fed6ac17ef6d8fadef02598214db6503ce034efdc"
     }
   ]
 }

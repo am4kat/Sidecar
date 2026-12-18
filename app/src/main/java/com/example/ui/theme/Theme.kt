@@ -17,6 +17,10 @@ import androidx.compose.ui.unit.dp
 data class SidecarSemanticColors(
     val warningContainer: Color,
     val onWarningContainer: Color,
+    val passContainer: Color,
+    val onPassAccent: Color,
+    val holdContainer: Color,
+    val onHoldAccent: Color,
     val softGlassNavigation: Color,
     val solidNavigation: Color,
 )
@@ -25,6 +29,10 @@ val LocalSidecarSemantics = staticCompositionLocalOf {
     SidecarSemanticColors(
         warningContainer = LightWarningContainer,
         onWarningContainer = LightOnWarningContainer,
+        passContainer = LightPassContainer,
+        onPassAccent = LightOnPassAccent,
+        holdContainer = LightHoldContainer,
+        onHoldAccent = LightOnHoldAccent,
         softGlassNavigation = LightSoftGlassNav,
         solidNavigation = LightSurface,
     )
@@ -106,6 +114,10 @@ fun SidecarTheme(
         SidecarSemanticColors(
             warningContainer = DarkWarningContainer,
             onWarningContainer = DarkOnWarningContainer,
+            passContainer = DarkPassContainer,
+            onPassAccent = DarkOnPassAccent,
+            holdContainer = DarkHoldContainer,
+            onHoldAccent = DarkOnHoldAccent,
             softGlassNavigation = DarkSoftGlassNav,
             solidNavigation = DarkSurface,
         )
@@ -113,6 +125,10 @@ fun SidecarTheme(
         SidecarSemanticColors(
             warningContainer = LightWarningContainer,
             onWarningContainer = LightOnWarningContainer,
+            passContainer = LightPassContainer,
+            onPassAccent = LightOnPassAccent,
+            holdContainer = LightHoldContainer,
+            onHoldAccent = LightOnHoldAccent,
             softGlassNavigation = LightSoftGlassNav,
             solidNavigation = LightSurface,
         )

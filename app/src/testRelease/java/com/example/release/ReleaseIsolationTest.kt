@@ -1,5 +1,7 @@
 package com.example.release
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import com.example.di.EnvironmentFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,5 +25,14 @@ class ReleaseIsolationTest {
         assertTrue(env.identityAuth.availableDevices().isEmpty())
         assertEquals(0, env.discovery.discover("any", "").updatesAvailable.size)
         assertEquals(0, env.discovery.discover("any", "").otherApps.size)
+    }
+
+    @Test
+    fun `release build excludes fictional offline cli examples from apk assets`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val rootAssets = context.assets.list("")?.toSet() ?: emptySet()
+        assertFalse("Fictional examples directory leaked into release assets", "examples" in rootAssets)
+        val exampleEntries = context.assets.list("examples")?.toList() ?: emptyList()
+        assertTrue("Expected empty examples asset list in release", exampleEntries.isEmpty())
     }
 }

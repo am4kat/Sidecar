@@ -12,4 +12,12 @@
     <string name="offline_banner_message">Device is offline. Network transfers and grant redemptions are paused; local app details remain readable.</string>
     <string name="empty_catalog_title">No private collections connected</string>
     <string name="empty_catalog_body">Connect to a self-hosted household catalog or accept an invitation from a publisher to view private apps.</string>
+    <string name="reviewer_title">Sidecar Evidence</string>
+    <string name="offline_badge_label">Offline Mode · Zero Network</string>
+    <string name="edit_input_label">Inspect or Edit Input</string>
+    <string name="verify_artifacts_label">Verify local .bin files</string>
+    <string name="back_nav_desc">Return to previous view</string>
+    <string name="pass_icon_desc">Validation passed</string>
+    <string name="hold_icon_desc">Validation on hold</string>
+    <string name="stage_icon_desc">Open stage details</string>
 </resources>

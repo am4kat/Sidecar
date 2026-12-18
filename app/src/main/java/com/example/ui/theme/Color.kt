@@ -37,6 +37,10 @@ val LightOutlineVariant = Color(0xFFD4CCC0)
 
 val LightWarningContainer = Color(0xFFF2E6CA)
 val LightOnWarningContainer = Color(0xFF533D11)
+val LightPassContainer = Color(0xFFD7F2E3)
+val LightOnPassAccent = Color(0xFF146C43)
+val LightHoldContainer = Color(0xFFF9DEDC)
+val LightOnHoldAccent = Color(0xFFB3261E)
 val LightSoftGlassNav = Color(0xCCFAF8F3)
 
 // Dark mode — Deep Slate-Charcoal, Soft Sage, Warm Sand
@@ -74,4 +78,8 @@ val DarkOutlineVariant = Color(0xFF394148)
 
 val DarkWarningContainer = Color(0xFF443618)
 val DarkOnWarningContainer = Color(0xFFEBD094)
+val DarkPassContainer = Color(0xFF103E27)
+val DarkOnPassAccent = Color(0xFF8BE2B2)
+val DarkHoldContainer = Color(0xFF531815)
+val DarkOnHoldAccent = Color(0xFFF2B8B5)
 val DarkSoftGlassNav = Color(0xCC1F2428)
