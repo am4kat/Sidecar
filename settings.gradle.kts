@@ -22,7 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Sidecar"
+rootProject.name = "Project Sidecar Offline CLI"
 
 include(":app")
-include(":pantry-cards")
