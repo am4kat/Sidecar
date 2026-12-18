@@ -1,0 +1,22 @@
+# Project Sidecar · Second Pass SHA-256 Manifest
+# Note: Initial first-pass debug APK and merged manifest were captured before Pass 2 edits.
+# Debug APKs are signed with the development debug keystore only (never production keys).
+
+56e3f580d7ac2502fc776c7851d1a48d35f3f4a83da8d79fd49d4c6fb71d4318  22431258  docs/handoff_v2/app-debug-initial.apk
+54112919491704a61937c125b0658e8d215deff9b3420e6b38f20ed72b682c44  22380884  docs/handoff_v2/app-debug-refined.apk
+ce9b3b9fd86f84f183fa6edca6b5afae9fb503b9869ac47df7c2094d41069a84  --------  docs/handoff_v2/merged_manifest_initial.xml
+582fcab6f4bd27fa2e35f00cfcb2e6a570a1b9f489bc6908468a1debadc77191  --------  docs/handoff_v2/merged_manifest_refined.xml
+1e548df141d27cb8db1151f7b27f74ed969bec025ec0126275fc1d376413cd76  --------  app/build.gradle.kts
+91fdd087a948b3fcf5dc2516083351ec91a2f312014a16b429cb87eaed8cc705  --------  app/src/main/AndroidManifest.xml
+13de0491362a0d52fd07d8b93547aeeee7eb4ddc512e9b5cba9df2e775167190  --------  app/src/main/java/com/example/MainActivity.kt
+c9743fa2d678428c838317e3c7492052a0413cb2a672324c1007d70388997590  --------  app/src/main/java/com/example/sidecar/core/SidecarModels.kt
+a8ef2a824957ae2a95973c66a7d300b7ea26596176e22e1a2ca70a3155bbb2be  --------  app/src/main/java/com/example/sidecar/core/StrictJsonParser.kt
+5b5b2142b331c8188e01501d5a5d690b2f6df897eaa7f2ab367f8b321168552a  --------  app/src/main/java/com/example/sidecar/core/SidecarValidator.kt
+93b86a81d644e0254ec9b1586302bf3ad5a34093293c62fb5c0160e172e3ebea  --------  app/src/main/java/com/example/sidecar/fixtures/OfflineFixtureScenario.kt
+b98cca78c16e3fd22cfdc5f560c4fb122ec1cdcfc1598459b33cfd87a258dbde  --------  app/src/main/java/com/example/sidecar/fixtures/OfflineAssetFixtureSource.kt
+cddd5ac345db6b003cc7da9ad30193f325e43def5652ec0196e195b1b1fe1f48  --------  app/src/main/java/com/example/sidecar/ui/ReviewerViewModel.kt
+4ce908c124cae65f7d4806fb0e5126b6a4df201424b8ad4a34170a2a7dd738e5  --------  app/src/main/java/com/example/sidecar/ui/ReviewerComponents.kt
+9f36815693c079aaba8c448fc0e4bf45212d477d9745ea4f38a79cf8b1188a69  --------  app/src/main/java/com/example/sidecar/ui/SidecarReviewerScreen.kt
+4b3bf3ebe50e3075c42b9ef2786b2c1affd678e3a8ab5de53e0b241655c4f2ac  --------  app/src/test/java/com/example/SidecarValidatorContractTest.kt
+721bfbf859615162b9f2cf52fd5529d418c2a6e74ea2074a2aa6d23391bffbf4  --------  app/src/test/java/com/example/SidecarManifestAndBuildAuditTest.kt
+7d6b021aea2d2c9fff624b2050030c2d32ca73deea741ceb40dcaf178db30cc2  --------  app/src/test/java/com/example/SidecarUiRegressionTest.kt

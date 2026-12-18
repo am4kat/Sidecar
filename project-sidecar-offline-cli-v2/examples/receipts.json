@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "synthetic": true,
+  "run": "orchard-01",
+  "observations": [
+    {
+      "stage": "baseline",
+      "revision": "1111111111111111111111111111111111111111",
+      "version_code": 100,
+      "bytes": 8,
+      "sha256": "8ba8496a2525ae171ffd104d632dede6ef418d9b95962a9d88e2fcdbc8d48d24",
+      "package": "invalid.example.orchard",
+      "signer_sha256": "ffdcc4ba1ba029d91fb645eab1563010ee7bcfac6f321326f4eab298601b5bce",
+      "observed_at": "2030-01-01T10:00:00Z",
+      "previous_sha256": null,
+      "signature_report": "pass",
+      "in_place": null,
+      "before_sha256": null,
+      "restored_sha256": null,
+      "reopened_sha256": "19b25856e1c150ca834cffc8b59b23adbd0ec0389e58eb22b3b64768098d002b"
+    },
+    {
+      "stage": "update",
+      "revision": "2222222222222222222222222222222222222222",
+      "version_code": 101,
+      "bytes": 6,
+      "sha256": "2937013f2181810606b2a799b05bda2849f3e369a20982a4138f0e0a55984ce4",
+      "package": "invalid.example.orchard",
+      "signer_sha256": "ffdcc4ba1ba029d91fb645eab1563010ee7bcfac6f321326f4eab298601b5bce",
+      "observed_at": "2030-01-01T10:10:00Z",
+      "previous_sha256": "8ba8496a2525ae171ffd104d632dede6ef418d9b95962a9d88e2fcdbc8d48d24",
+      "signature_report": "pass",
+      "in_place": true,
+      "before_sha256": "19b25856e1c150ca834cffc8b59b23adbd0ec0389e58eb22b3b64768098d002b",
+      "restored_sha256": "19b25856e1c150ca834cffc8b59b23adbd0ec0389e58eb22b3b64768098d002b",
+      "reopened_sha256": "19b25856e1c150ca834cffc8b59b23adbd0ec0389e58eb22b3b64768098d002b"
+    },
+    {
+      "stage": "rescue",
+      "revision": "3333333333333333333333333333333333333333",
+      "version_code": 102,
+      "bytes": 6,
+      "sha256": "824ef7874151e9c8c4f7c3c821d0e5da563a40bbfad1675d991aafabecb73139",
+      "package": "invalid.example.orchard",
+      "signer_sha256": "ffdcc4ba1ba029d91fb645eab1563010ee7bcfac6f321326f4eab298601b5bce",
+      "observed_at": "2030-01-01T10:20:00Z",
+      "previous_sha256": "2937013f2181810606b2a799b05bda2849f3e369a20982a4138f0e0a55984ce4",
+      "signature_report": "pass",
+      "in_place": true,
+      "before_sha256": "1fb9f4097256db2d7b1e13aff79cee44339891a31c556b9cf6093885773b3618",
+      "restored_sha256": "1fb9f4097256db2d7b1e13aff79cee44339891a31c556b9cf6093885773b3618",
+      "reopened_sha256": "1fb9f4097256db2d7b1e13aff79cee44339891a31c556b9cf6093885773b3618"
+    }
+  ]
+}

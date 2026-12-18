@@ -1,0 +1,6 @@
+{
+  "summary":  "Implementation plan for Project Sidecar Offline CLI, covering the standalone Python standard-library validator architecture, strict JSON and semantic validation pipeline, JSON Schema Draft 2020-12 definitions, golden and alternate fictional fixtures, unittest test matrix, reviewer documentation, and reproducible run record.",
+  "updatedAt":  "2026-12-16T19:36:42.047124108Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}

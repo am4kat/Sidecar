@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Project Sidecar Offline CLI</string>
+    <string name="reviewer_title">Sidecar Evidence</string>
+    <string name="offline_badge_label">Offline Mode · Zero Network</string>
+    <string name="edit_input_label">Inspect / Edit Input</string>
+    <string name="verify_artifacts_label">Verify local .bin files</string>
+    <string name="back_nav_desc">Return to reviewer overview</string>
+    <string name="pass_icon_desc">Validation passed</string>
+    <string name="hold_icon_desc">Validation on hold</string>
+    <string name="stage_icon_desc">Open stage details</string>
+</resources>

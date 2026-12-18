@@ -1,0 +1,6 @@
+{
+  "summary": "Implementation plan for Second Pass Android refinement and handback: baseline APK/manifest capture, dependency and permission minimization, offline Jetpack Compose Sidecar Evidence Reviewer UI with adaptive/accessibility/Back/recreation support, Robolectric regression suite, and docs/handoff_v2 audit deliverables while preserving the first-pass Python CLI intact.",
+  "updatedAt": "2026-12-17T09:28:41.912967602Z",
+  "requestFeedback": true,
+  "userFacing": true
+}
