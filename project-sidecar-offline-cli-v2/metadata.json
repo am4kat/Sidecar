@@ -1,0 +1,6 @@
+{
+  "name": "Project Sidecar Offline CLI",
+  "description": "Portable Android release evidence validator for Project Sidecar",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
